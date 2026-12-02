@@ -112,8 +112,20 @@
         {
           "name": "market_authority",
           "docs": [
-            "The market-authority PDA; created here and funded below so it can pay",
-            "for the pm-AMM accounts as `initialize_market`'s payer."
+            "system-owned account: pm-AMM's `initialize_market` funds the",
+            "market/mints/vault/metadata rent by transferring lamports out of",
+            "this PDA, and the System Program refuses to debit a data-carrying",
+            "account (\"Transfer: `from` must not carry data\"). So this account",
+            "is NOT `init`ed here — the step-4 transfer from the creator",
+            "creates/funds it as a plain system account, and `invoke_signed`",
+            "signs for it. `mut` is required: both the step-4 System transfer",
+            "(`to`) and pm-AMM `initialize_market` (`authority`, writable)",
+            "debit/write this account, and a CPI cannot escalate a read-only",
+            "outer account to writable.",
+            "The PDA address is constrained by the seeds below",
+            "(verified against the derived address in the handler via the CPI",
+            "signer seeds); it holds no data to validate.",
+            "`ctx.bumps.market_authority` still resolves the bump from the seeds."
           ],
           "writable": true,
           "pda": {
@@ -632,19 +644,6 @@
   ],
   "accounts": [
     {
-      "name": "MarketAuthority",
-      "discriminator": [
-        19,
-        59,
-        207,
-        57,
-        137,
-        173,
-        164,
-        144
-      ]
-    },
-    {
       "name": "OracleMarketConfig",
       "discriminator": [
         206,
@@ -849,24 +848,6 @@
           },
           {
             "name": "No"
-          }
-        ]
-      }
-    },
-    {
-      "name": "MarketAuthority",
-      "docs": [
-        "The pm-AMM market authority for wrapper-created markets.",
-        "Seeds: `[\"market_authority\", market_id as u64 LE]`. Holds the SOL that",
-        "funds `initialize_market` (market/mints/vault/metadata rent) and receives",
-        "the creator's 50% swap-fee share in its collateral ATA."
-      ],
-      "type": {
-        "kind": "struct",
-        "fields": [
-          {
-            "name": "bump",
-            "type": "u8"
           }
         ]
       }

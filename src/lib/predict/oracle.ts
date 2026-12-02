@@ -561,11 +561,15 @@ export function settlementAccounts(program: Program<Idl>): SettlementAccountAcce
 export function decodeOracleConfigAccount(
   raw: Record<string, unknown>,
 ): OracleMarketConfig {
-  // Struct field keys are snake_case, exactly as the generated IDL names
-  // them (market_id, pyth_feed_id, ...). Enum variant keys are camelCase
-  // (above, atOrAbove, settled, settlementFailed, ...) — that is how the
-  // Anchor coder presents them. Do not "fix" either side to match the other.
-  const feedBytes = raw.pyth_feed_id as number[];
+  // The IDL names struct fields snake_case (market_id, pyth_feed_id, ...)
+  // but the Anchor coder returns them camelCase at runtime (marketId,
+  // pythFeedId, ...) — verified live 2026-12-02 against a real fetched
+  // config. Enum variant keys are camelCase on both sides (above,
+  // atOrAbove, settled, settlementFailed, ...). Accept both casings so
+  // live reads and snake_case test fixtures both decode.
+  const f = (camel: string, snake: string): unknown =>
+    raw[camel] ?? raw[snake];
+  const feedBytes = f("pythFeedId", "pyth_feed_id") as number[];
   const feedId = "0x" + Buffer.from(feedBytes).toString("hex");
   const operator = (raw.operator as { above?: unknown }).above !== undefined
     ? "above"
@@ -574,7 +578,7 @@ export function decodeOracleConfigAccount(
       : (raw.operator as { below?: unknown }).below !== undefined
         ? "below"
         : "at_or_below";
-  const policy = (raw.observation_policy as { atExpiry?: unknown }).atExpiry !== undefined
+  const policy = (f("observationPolicy", "observation_policy") as { atExpiry?: unknown }).atExpiry !== undefined
     ? "at_expiry"
     : "at_settlement";
   const statusRaw = raw.status as Record<string, unknown>;
@@ -584,7 +588,7 @@ export function decodeOracleConfigAccount(
       : statusRaw.settlementFailed !== undefined
         ? "settlement_failed"
         : "pending";
-  const outcomeRaw = raw.final_outcome as Record<string, unknown> | null;
+  const outcomeRaw = f("finalOutcome", "final_outcome") as Record<string, unknown> | null;
   // The real program stores final_price/expo/publish_time as plain values
   // (0 until settled) and settle_signature as [u8;64] (all zeros until
   // settled — the program cannot know its own tx signature; indexers fill
@@ -592,26 +596,26 @@ export function decodeOracleConfigAccount(
   // values to null so no bogus "observed price 0" or fake signature leaks
   // into the cache or the UI.
   const settled = status === "settled";
-  const sigBytes = raw.settle_signature as number[];
+  const sigBytes = f("settleSignature", "settle_signature") as number[];
   const sigIsZero = sigBytes.every((b) => b === 0);
   return {
-    marketId: (raw.market_id as BN).toNumber(),
-    marketPda: (raw.market_pda as PublicKey).toBase58(),
+    marketId: (f("marketId", "market_id") as BN).toNumber(),
+    marketPda: (f("marketPda", "market_pda") as PublicKey).toBase58(),
     pythFeedId: feedId,
-    oracleProgramId: (raw.oracle_program_id as PublicKey).toBase58(),
-    assetSymbol: raw.asset_symbol as string,
+    oracleProgramId: (f("oracleProgramId", "oracle_program_id") as PublicKey).toBase58(),
+    assetSymbol: f("assetSymbol", "asset_symbol") as string,
     operator,
-    targetPrice6dp: BigInt((raw.target_price as BN).toString()),
-    expiryTs: (raw.expiry_ts as BN).toNumber(),
+    targetPrice6dp: BigInt((f("targetPrice", "target_price") as BN).toString()),
+    expiryTs: (f("expiryTs", "expiry_ts") as BN).toNumber(),
     observationPolicy: policy,
-    observationWindowSecs: (raw.observation_window_secs as BN).toNumber(),
-    maxStalenessSecs: (raw.max_staleness_secs as BN).toNumber(),
-    maxConfBps: raw.max_conf_bps as number,
-    settleTimeoutSecs: (raw.settle_timeout_secs as BN).toNumber(),
+    observationWindowSecs: (f("observationWindowSecs", "observation_window_secs") as BN).toNumber(),
+    maxStalenessSecs: (f("maxStalenessSecs", "max_staleness_secs") as BN).toNumber(),
+    maxConfBps: f("maxConfBps", "max_conf_bps") as number,
+    settleTimeoutSecs: (f("settleTimeoutSecs", "settle_timeout_secs") as BN).toNumber(),
     status,
-    finalPriceRaw: settled ? BigInt((raw.final_price as BN).toString()) : null,
-    finalExpo: settled ? (raw.final_expo as number) : null,
-    finalPublishTime: settled ? (raw.final_publish_time as BN).toNumber() : null,
+    finalPriceRaw: settled ? BigInt((f("finalPrice", "final_price") as BN).toString()) : null,
+    finalExpo: settled ? (f("finalExpo", "final_expo") as number) : null,
+    finalPublishTime: settled ? (f("finalPublishTime", "final_publish_time") as BN).toNumber() : null,
     finalOutcome: outcomeRaw
       ? outcomeRaw.yes !== undefined
         ? "yes"
@@ -619,9 +623,9 @@ export function decodeOracleConfigAccount(
       : null,
     settleSignature:
       settled && !sigIsZero ? bs58.encode(Buffer.from(sigBytes)) : null,
-    settleSlot: settled ? (raw.settle_slot as BN).toNumber() : null,
+    settleSlot: settled ? (f("settleSlot", "settle_slot") as BN).toNumber() : null,
     fallback: raw.fallback as boolean,
-    creatorWallet: (raw.creator_wallet as PublicKey).toBase58(),
+    creatorWallet: (f("creatorWallet", "creator_wallet") as PublicKey).toBase58(),
   };
 }
 

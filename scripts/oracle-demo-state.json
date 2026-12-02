@@ -1,0 +1,24 @@
+{
+  "feedId": "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+  "solPriceAtCreation": 72.6589427,
+  "pushPublishTime": 1796197793,
+  "createdAt": "2026-12-02T07:50:12.886Z",
+  "yesMarket": {
+    "marketId": 166534357407595,
+    "marketPda": "J3ukEYGQoh1ZKoUctJE53Bu5agrjNkHP6wtj7SaV9y4y",
+    "configPda": "D1LVBskfFawFGrmu2bMCw7YNAqvo88KjJ5yktQLj8HDN",
+    "authorityPda": "CJj5o3zkpu4q5RMn41CUUt9j85hadisiCRfHE7BsuZmi",
+    "signature": "5F66kVhwftRHn8ok7s43tDFRVvdjcky25yuzwvg2pi3xW1xoE26x2VXxzm3i6qXjmT5uaY1VuQcQUHqS5GBwrF5",
+    "targetUsd": 69.05,
+    "expectedOutcome": "yes"
+  },
+  "noMarket": {
+    "marketId": 158856991544400,
+    "marketPda": "3ez3oxZ11zD5GAZMumDsLU9ncaZuAm3zDQaE9mL51A9Z",
+    "configPda": "3qDB5FvYc8mwvm2EBx5HpHMA6YEicUyCrEqhjYvPWSeZ",
+    "authorityPda": "7gNdqt3HUjSuLnXADVj7igSXxaK46Nn6kzzPeoEPqMAR",
+    "signature": "7AfELbJJKLtDbKFguQg6fFmTZ4vgWeWgFXYmoixQuMhmwrJbfnKYbuEoDTh8y4ZZyb9YD3HVkhehCEr6WEV2vDF",
+    "targetUsd": 76.29,
+    "expectedOutcome": "no"
+  }
+}

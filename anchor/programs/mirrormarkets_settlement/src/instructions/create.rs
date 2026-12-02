@@ -21,16 +21,23 @@ pub struct CreateOracleMarket<'info> {
     #[account(mut)]
     pub creator: Signer<'info>,
 
-    /// The market-authority PDA; created here and funded below so it can pay
-    /// for the pm-AMM accounts as `initialize_market`'s payer.
-    #[account(
-        init,
-        payer = creator,
-        space = MarketAuthority::LEN,
-        seeds = [MARKET_AUTHORITY_SEED, market_id.to_le_bytes().as_ref()],
-        bump,
-    )]
-    pub market_authority: Account<'info, MarketAuthority>,
+    /// CHECK: The market-authority PDA. It MUST stay a zero-data,
+    /// system-owned account: pm-AMM's `initialize_market` funds the
+    /// market/mints/vault/metadata rent by transferring lamports out of
+    /// this PDA, and the System Program refuses to debit a data-carrying
+    /// account ("Transfer: `from` must not carry data"). So this account
+    /// is NOT `init`ed here — the step-4 transfer from the creator
+    /// creates/funds it as a plain system account, and `invoke_signed`
+    /// signs for it. `mut` is required: both the step-4 System transfer
+    /// (`to`) and pm-AMM `initialize_market` (`authority`, writable)
+    /// debit/write this account, and a CPI cannot escalate a read-only
+    /// outer account to writable.
+    /// The PDA address is constrained by the seeds below
+    /// (verified against the derived address in the handler via the CPI
+    /// signer seeds); it holds no data to validate.
+    /// `ctx.bumps.market_authority` still resolves the bump from the seeds.
+    #[account(mut, seeds = [MARKET_AUTHORITY_SEED, market_id.to_le_bytes().as_ref()], bump)]
+    pub market_authority: UncheckedAccount<'info>,
 
     /// CHECK: pm-AMM market PDA, derived and verified in the handler.
     /// Created by the `initialize_market` CPI (does not exist yet).
@@ -197,6 +204,9 @@ pub fn create_oracle_market(
     );
 
     // 4. Fund the authority PDA so it can pay for the pm-AMM accounts.
+    //    This transfer also CREATES the PDA as a plain system-owned,
+    //    zero-data account — that is what makes it debitable inside
+    //    `initialize_market` (a data-carrying account cannot pay).
     anchor_lang::system_program::transfer(
         CpiContext::new(
             anchor_lang::system_program::ID,

@@ -12,8 +12,9 @@
  *
  * Two things the stub got wrong that the generated IDL fixes:
  * - SettlementPause has NO bump field (paused + pause_authority only).
- * - Struct field names are snake_case (market_id, pyth_feed_id, ...), as
- *   Anchor generates them; decodeOracleConfigAccount reads snake_case keys.
+ * - Struct field names are snake_case in the IDL (market_id, pyth_feed_id,
+ *   ...), but the Anchor coder returns them camelCase at runtime
+ *   (marketId, pythFeedId, ...); decodeOracleConfigAccount accepts both.
  *   Enum variant keys stay camelCase (above, atOrAbove, settled, ...) —
  *   that is how the Anchor coder presents them.
  */

@@ -356,8 +356,9 @@ describe("decodeOracleConfigAccount", () => {
       Buffer.from(PYTH_FEEDS.SOL.feedId.replace(/^0x/, ""), "hex"),
     );
     const sigBytes = Array.from({ length: 64 }, (_, i) => i);
-    // Fixture keys are snake_case, exactly as the Anchor coder decodes the
-    // generated IDL's struct fields (enum variant keys stay camelCase).
+    // Fixture keys are snake_case (the IDL's field names); the live Anchor
+    // coder returns camelCase — the decoder accepts both (see the camelCase
+    // test below). Enum variant keys stay camelCase either way.
     const raw = {
       market_id: new BN(42),
       market_pda: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
@@ -396,6 +397,47 @@ describe("decodeOracleConfigAccount", () => {
     expect(Buffer.from(bs58.decode(config.settleSignature as string))).toEqual(
       Buffer.from(sigBytes),
     );
+  });
+
+  it("decodes camelCase keys, the shape the live Anchor coder returns", () => {
+    const feedBytes = Array.from(
+      Buffer.from(PYTH_FEEDS.SOL.feedId.replace(/^0x/, ""), "hex"),
+    );
+    // Live fetch 2026-12-02 returns camelCase keys (marketId, pythFeedId,
+    // ...); the decoder must accept them, not only snake_case fixtures.
+    const raw = {
+      marketId: new BN(44),
+      marketPda: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
+      pythFeedId: feedBytes,
+      oracleProgramId: PYTH_RECEIVER_PROGRAM_ID,
+      assetSymbol: "SOL",
+      operator: { above: {} },
+      targetPrice: new BN("69050000"),
+      targetExpo: -6,
+      expiryTs: new BN(1_765_000_000),
+      observationPolicy: { atExpiry: {} },
+      observationWindowSecs: new BN(3600),
+      maxStalenessSecs: new BN(300),
+      maxConfBps: 200,
+      settleTimeoutSecs: new BN(604800),
+      status: { pending: {} },
+      finalPrice: new BN(0),
+      finalExpo: 0,
+      finalPublishTime: new BN(0),
+      finalOutcome: null,
+      settleSignature: Array(64).fill(0),
+      settleSlot: new BN(0),
+      fallback: false,
+      creatorWallet: new PublicKey("11111111111111111111111111111111"),
+    };
+    const config = decodeOracleConfigAccount(raw as unknown as Record<string, unknown>);
+    expect(config.marketId).toBe(44);
+    expect(config.pythFeedId).toBe(PYTH_FEEDS.SOL.feedId);
+    expect(config.operator).toBe("above");
+    expect(config.status).toBe("pending");
+    expect(config.targetPrice6dp).toBe(BigInt(69_050_000));
+    expect(config.expiryTs).toBe(1_765_000_000);
+    expect(config.finalOutcome).toBeNull();
   });
 
   it("maps a pending config's zeroed settlement fields to null", () => {

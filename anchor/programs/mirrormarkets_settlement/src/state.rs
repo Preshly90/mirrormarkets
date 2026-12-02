@@ -130,19 +130,6 @@ impl OracleMarketConfig {
     pub const LEN: usize = 308;
 }
 
-/// The pm-AMM market authority for wrapper-created markets.
-/// Seeds: `["market_authority", market_id as u64 LE]`. Holds the SOL that
-/// funds `initialize_market` (market/mints/vault/metadata rent) and receives
-/// the creator's 50% swap-fee share in its collateral ATA.
-#[account]
-pub struct MarketAuthority {
-    pub bump: u8,
-}
-
-impl MarketAuthority {
-    pub const LEN: usize = 8 + 1;
-}
-
 /// Global pause switch. Seeds: `["settlement_pause"]`.
 /// While paused, `create_oracle_market`, `settle` and
 /// `settle_timeout_fallback` fail. `claim_creator_fees` and all pm-AMM-side
