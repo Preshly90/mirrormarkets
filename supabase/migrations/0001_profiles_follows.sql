@@ -4,6 +4,7 @@
 
 -- 0000: extensions
 create extension if not exists "pgcrypto";
+create extension if not exists "citext";
 
 -- 0001: profiles
 create table public.profiles (
