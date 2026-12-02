@@ -179,8 +179,8 @@ export function TradeTicket({ market }: { market: MarketView }) {
 
   if (market.status !== "active") {
     return (
-      <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-        <h2 className="text-lg font-semibold text-slate-100">Trade</h2>
+      <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-100">Trade</h2>
         <p className="mt-2 text-sm leading-relaxed text-slate-400">
           This market is <span className="font-semibold text-slate-200">{market.status}</span>,
           so trading is closed.
@@ -194,7 +194,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
 
   if (phase === "done" && signature && executedQuote) {
     return (
-      <div className="rounded-xl border border-green-400/40 bg-green-400/5 p-5">
+      <div className="rounded-2xl border border-green-400/40 bg-green-400/5 p-5 sm:p-6">
         <h2 className="text-lg font-semibold text-green-300">Trade confirmed on-chain ✓</h2>
         <dl className="mt-3 space-y-1 text-sm">
           <div className="flex justify-between gap-4">
@@ -229,7 +229,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
             setExecutedQuote(null);
             setAmountInput("5");
           }}
-          className="mt-4 rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
         >
           Trade again
         </button>
@@ -238,35 +238,35 @@ export function TradeTicket({ market }: { market: MarketView }) {
   }
 
   return (
-    <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-      <h2 className="text-lg font-semibold text-slate-100">Trade</h2>
+    <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+      <h2 className="text-lg font-semibold tracking-tight text-slate-100">Trade</h2>
 
       <div className="mt-4 grid grid-cols-2 gap-2">
         <button
           type="button"
           onClick={() => setSide("yes")}
           className={cn(
-            "rounded-lg border px-4 py-3 text-left transition-colors",
+            "rounded-xl border px-4 py-3.5 text-left transition-colors",
             side === "yes"
               ? "border-green-400 bg-green-400/15 text-green-300"
               : "border-slate-500/30 text-slate-300 hover:border-green-400/50",
           )}
         >
           <span className="block font-semibold">Buy YES</span>
-          <span className="tabular text-sm opacity-80">{formatPrice(market.yesPrice)}</span>
+          <span className="tabular mt-0.5 block text-lg font-bold opacity-90">{formatPrice(market.yesPrice)}</span>
         </button>
         <button
           type="button"
           onClick={() => setSide("no")}
           className={cn(
-            "rounded-lg border px-4 py-3 text-left transition-colors",
+            "rounded-xl border px-4 py-3.5 text-left transition-colors",
             side === "no"
               ? "border-red-400 bg-red-400/15 text-red-300"
               : "border-slate-500/30 text-slate-300 hover:border-red-400/50",
           )}
         >
           <span className="block font-semibold">Buy NO</span>
-          <span className="tabular text-sm opacity-80">{formatPrice(1 - market.yesPrice)}</span>
+          <span className="tabular mt-0.5 block text-lg font-bold opacity-90">{formatPrice(1 - market.yesPrice)}</span>
         </button>
       </div>
       <p className="mt-2 text-xs leading-relaxed text-slate-500">
@@ -285,12 +285,12 @@ export function TradeTicket({ market }: { market: MarketView }) {
           step="0.1"
           value={amountInput}
           onChange={(e) => setAmountInput(e.target.value)}
-          className="w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 text-slate-100"
+          className="w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
         />
         <button
           type="button"
           onClick={() => setAmountInput(String(Math.floor(balances.usdc * 100) / 100))}
-          className="shrink-0 rounded-md border border-slate-500/30 px-2 py-2 text-xs text-slate-200 hover:border-green-400/50"
+          className="shrink-0 rounded-lg border border-slate-500/30 px-3 py-2.5 text-xs text-slate-200 hover:border-green-400/50"
         >
           MAX
         </button>
@@ -304,7 +304,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
         in this market.
       </p>
       {!balances.loading && balances.error === null && balances.sol < MIN_SOL_FOR_FEES ? (
-        <p className="mt-2 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs leading-relaxed text-amber-200">
+        <p className="mt-2 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
           Your wallet has {balances.sol.toFixed(4)} SOL — every trade needs a little SOL for the
           network fee, and this wallet only holds play mUSDC. Get free devnet SOL for this
           wallet, or switch to a pre-funded demo wallet (Trader A, B or C).
@@ -312,12 +312,12 @@ export function TradeTicket({ market }: { market: MarketView }) {
       ) : null}
 
       {quoteError ? (
-        <p className="mt-3 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-sm text-amber-200">
+        <p className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-sm text-amber-200">
           {quoteError}
         </p>
       ) : quote ? (
         <>
-          <dl className="mt-4 space-y-1.5 rounded-lg border border-slate-500/20 bg-[#0A1128] px-3 py-3 text-sm">
+          <dl className="mt-4 space-y-1.5 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm">
             <div className="flex justify-between gap-4">
               <dt className="text-slate-400">You receive (est.)</dt>
               <dd className="tabular font-semibold text-slate-100">
@@ -371,7 +371,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
               type="button"
               disabled={busy}
               onClick={() => void execute()}
-              className="rounded-md bg-green-500 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+              className="rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
             >
               {phase === "signing"
                 ? "Waiting for signature…"
@@ -383,7 +383,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
               type="button"
               disabled={busy}
               onClick={() => setPhase("idle")}
-              className="rounded-md border border-slate-500/30 px-4 py-2 text-slate-200 disabled:opacity-50"
+              className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-slate-200 disabled:opacity-50"
             >
               Cancel
             </button>
@@ -394,14 +394,14 @@ export function TradeTicket({ market }: { market: MarketView }) {
           type="button"
           disabled={!quote || insufficient || busy}
           onClick={() => setPhase("review")}
-          className="mt-4 w-full rounded-md bg-green-500 px-4 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+          className="mt-4 min-h-[48px] w-full rounded-lg bg-green-500 px-4 py-3 font-semibold text-white shadow-lg shadow-green-500/20 disabled:opacity-50 hover:bg-green-600"
         >
           Review {side.toUpperCase()} trade
         </button>
       )}
 
       {error ? (
-        <p className="mt-3 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm leading-relaxed text-red-200">
+        <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm leading-relaxed text-red-200">
           {error}
         </p>
       ) : null}

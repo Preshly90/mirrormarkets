@@ -54,10 +54,10 @@ export default function TradersPage() {
   }));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-slate-50">Traders</h1>
-        <p className="mt-1 text-sm leading-relaxed text-slate-400">
+        <h1 className="text-3xl font-bold tracking-tight text-slate-50">Traders</h1>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
           Forecasters ranked by verified on-chain results — never by self-reported claims.
           Accuracy counts resolved markets only, and needs at least 5 resolved predictions
           to be meaningful.
@@ -65,7 +65,7 @@ export default function TradersPage() {
       </div>
 
       {!supabaseConfigured() ? (
-        <div className="rounded-lg border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm leading-relaxed text-amber-100/90">
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm leading-relaxed text-amber-100/90">
           Social profiles need Supabase configured (see .env.example) — until then, the
           three demo wallets below are shown as illustrative profiles. Switch to a demo
           wallet in the bar above to see its address and trade from it.
@@ -75,7 +75,7 @@ export default function TradersPage() {
       {supabaseConfigured() && loadingProfiles ? (
         <p className="text-sm text-slate-400">Loading traders…</p>
       ) : profiles && profiles.length > 0 ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {profiles.map((p) => (
             <TraderCard key={p.address} trader={p} />
           ))}
@@ -87,24 +87,24 @@ export default function TradersPage() {
         />
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {demoCards.map((t) => (
               <TraderCard key={t.label} trader={t} />
             ))}
           </div>
-          <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-            <h2 className="font-semibold text-slate-100">Open a demo trader&apos;s profile</h2>
+          <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+            <h2 className="font-semibold tracking-tight text-slate-100">Open a demo trader&apos;s profile</h2>
             <p className="mt-1 text-sm text-slate-400">
               Demo wallets are provisioned per browser. Switch to one, then open its profile
               with your live address and balances.
             </p>
-            <div className="mt-3 flex flex-wrap gap-2">
+            <div className="mt-4 flex flex-wrap gap-2">
               {DEMO_WALLETS.map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => switchWallet(w.id)}
-                  className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+                  className="min-h-[40px] rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
                 >
                   Switch to {w.label}
                   {identity.id === w.id ? " ✓" : ""}

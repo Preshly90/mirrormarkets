@@ -202,20 +202,20 @@ export function CopyModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-500/30 bg-[#0B1220] p-5">
+      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-500/30 bg-[#0B1220] p-5 sm:p-6">
         <div className="flex items-start justify-between gap-3">
           <h2 className="text-lg font-semibold text-slate-100">Copy this trade</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-slate-500/30 px-2 py-1 text-sm text-slate-300 hover:text-white"
+            className="rounded-lg border border-slate-500/30 px-2 py-1.5 text-sm text-slate-300 hover:text-white"
           >
             ✕
           </button>
         </div>
 
         {phase === "done" && signature && executedQuote ? (
-          <div className="mt-4 rounded-lg border border-green-400/40 bg-green-400/5 p-4">
+          <div className="mt-4 rounded-xl border border-green-400/40 bg-green-400/5 p-4">
             <p className="font-semibold text-green-300">Copy confirmed on-chain ✓</p>
             <dl className="mt-2 space-y-1 text-sm">
               <div className="flex justify-between gap-4">
@@ -239,7 +239,7 @@ export function CopyModal({
             <button
               type="button"
               onClick={onClose}
-              className="mt-4 rounded-md bg-green-500 px-4 py-2 font-semibold text-white hover:bg-green-600"
+              className="mt-4 min-h-[44px] rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white hover:bg-green-600"
             >
               Done
             </button>
@@ -282,7 +282,7 @@ export function CopyModal({
             </dl>
 
             {balances && balances.sol < MIN_SOL_FOR_FEES ? (
-              <p className="mt-3 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs leading-relaxed text-amber-200">
+              <p className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-xs leading-relaxed text-amber-200">
                 Your wallet has {balances.sol.toFixed(4)} SOL — every trade needs a little SOL
                 for the network fee, and this wallet only holds play mUSDC. Get free devnet SOL
                 for this wallet, or switch to a pre-funded demo wallet (Trader A, B or C).
@@ -290,7 +290,7 @@ export function CopyModal({
             ) : null}
 
             {!evaluation.eligible ? (
-              <div className="mt-4 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm leading-relaxed text-red-200">
+              <div className="mt-4 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm leading-relaxed text-red-200">
                 <p className="font-semibold">This copy is not eligible:</p>
                 <ul className="mt-1 list-disc pl-5">
                   {evaluation.reasons.map((r) => (
@@ -299,7 +299,7 @@ export function CopyModal({
                 </ul>
               </div>
             ) : quote ? (
-              <dl className="mt-4 space-y-1.5 rounded-lg border border-slate-500/20 bg-[#0A1128] px-3 py-3 text-sm">
+              <dl className="mt-4 space-y-1.5 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm">
                 <div className="flex justify-between gap-4">
                   <dt className="text-slate-400">You receive (est., fresh quote)</dt>
                   <dd className="tabular font-semibold text-slate-100">
@@ -322,7 +322,7 @@ export function CopyModal({
                 </div>
               </dl>
             ) : (
-              <p className="mt-4 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-sm text-amber-200">
+              <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2.5 text-sm text-amber-200">
                 Could not fetch a fresh quote — the market may have expired or resolved.
               </p>
             )}
@@ -347,7 +347,7 @@ export function CopyModal({
                   !evaluation.eligible || !quote || !validation.ok || phase !== "review"
                 }
                 onClick={() => void execute()}
-                className="rounded-md bg-green-500 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                className="rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
               >
                 {phase === "signing"
                   ? "Waiting for your signature…"
@@ -358,14 +358,14 @@ export function CopyModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-md border border-slate-500/30 px-4 py-2 text-slate-200"
+                className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-slate-200"
               >
                 Reject
               </button>
             </div>
 
             {error ? (
-              <p className="mt-3 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm leading-relaxed text-red-200">
+              <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2.5 text-sm leading-relaxed text-red-200">
                 {error}
               </p>
             ) : null}

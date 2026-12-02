@@ -331,7 +331,7 @@ function CopyPageInner() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-slate-50">Copy trading</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-50">Copy trading</h1>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
           When a trader you follow trades, you get a copy opportunity sized by your
           settings below. Every copy is manual: you review a fresh quote and sign it
@@ -349,8 +349,8 @@ function CopyPageInner() {
       ) : null}
 
       {/* Settings */}
-      <section className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-        <h2 className="text-lg font-semibold text-slate-100">Copy settings</h2>
+      <section className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-100">Copy settings</h2>
         <label htmlFor="copy-leader" className="mt-4 block text-sm text-slate-400">
           Leader wallet address
         </label>
@@ -359,7 +359,7 @@ function CopyPageInner() {
           value={leader}
           onChange={(e) => setLeader(e.target.value)}
           placeholder="Paste a trader's wallet address, or open Copy Trader from their profile"
-          className="mt-1 w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 font-mono text-sm text-slate-100 placeholder:text-slate-500"
+          className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-500"
         />
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -392,7 +392,7 @@ function CopyPageInner() {
               type="button"
               onClick={() => save({ ...settings, enabled: !settings.enabled })}
               className={cn(
-                "mt-2 rounded-md border px-4 py-2 text-sm font-semibold",
+                "mt-2 min-h-[44px] rounded-lg border px-4 py-2 text-sm font-semibold",
                 settings.enabled
                   ? "border-green-400/50 bg-green-400/10 text-green-300"
                   : "border-slate-500/30 text-slate-300",
@@ -417,7 +417,7 @@ function CopyPageInner() {
                   maxPerTradeMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
                 })
               }
-              className="mt-1 w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 text-slate-100"
+              className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
           </div>
           <div>
@@ -436,7 +436,7 @@ function CopyPageInner() {
                   maxExposureMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
                 })
               }
-              className="mt-1 w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 text-slate-100"
+              className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
           </div>
           <div>
@@ -455,7 +455,7 @@ function CopyPageInner() {
                   minTradeMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
                 })
               }
-              className="mt-1 w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 text-slate-100"
+              className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
           </div>
           <div>
@@ -471,7 +471,7 @@ function CopyPageInner() {
                   categories: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
                 })
               }
-              className="mt-1 w-full rounded-md border border-slate-500/30 bg-[#151D32] px-3 py-2 text-slate-100"
+              className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
           </div>
         </div>
@@ -489,7 +489,7 @@ function CopyPageInner() {
                 enabled: true,
               })
             }
-            className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+            className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
           >
             Reset to demo preset (50% / 5 / 25 / Crypto / manual)
           </button>
@@ -504,7 +504,7 @@ function CopyPageInner() {
                     ? "Save these settings to the server for this leader"
                     : "Enter a leader wallet address first"
                 }
-                className="rounded-md bg-green-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                className="rounded-lg bg-green-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 hover:bg-green-600"
               >
                 {syncStatus === "syncing" ? "Saving…" : "Save to server"}
               </button>
@@ -513,7 +513,7 @@ function CopyPageInner() {
                   type="button"
                   onClick={() => void signIn()}
                   disabled={signingIn}
-                  className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 disabled:opacity-50"
+                  className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 disabled:opacity-50"
                 >
                   {signingIn ? "Signing in…" : "Sign in with wallet"}
                 </button>
@@ -552,11 +552,11 @@ function CopyPageInner() {
       {/* Pending opportunities */}
       <section>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-lg font-bold text-slate-50">Pending copy opportunities</h2>
+          <h2 className="text-lg font-bold tracking-tight text-slate-50">Pending copy opportunities</h2>
           <button
             type="button"
             onClick={() => void refreshOpps()}
-            className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50"
+            className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50"
           >
             Refresh
           </button>
@@ -581,7 +581,7 @@ function CopyPageInner() {
               {opportunities.map((opp) => (
                 <li
                   key={opp.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-500/20 bg-[#0B1220] px-4 py-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3.5"
                 >
                   <div className="text-sm">
                     <p className="font-semibold text-slate-100">
@@ -602,7 +602,7 @@ function CopyPageInner() {
                   <button
                     type="button"
                     onClick={() => setSelected(opp)}
-                    className="rounded-md bg-green-500 px-4 py-2 font-semibold text-white hover:bg-green-600"
+                    className="rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white hover:bg-green-600"
                   >
                     Review & copy
                   </button>
@@ -615,7 +615,7 @@ function CopyPageInner() {
 
       {/* History */}
       <section>
-        <h2 className="text-lg font-bold text-slate-50">Copy history</h2>
+        <h2 className="text-lg font-bold tracking-tight text-slate-50">Copy history</h2>
         <div className="mt-4">
           {history.length === 0 ? (
             <EmptyState
@@ -627,7 +627,7 @@ function CopyPageInner() {
               {history.map((h) => (
                 <li
                   key={h.id}
-                  className="flex flex-wrap justify-between gap-2 rounded-lg border border-slate-500/20 bg-[#0B1220] px-4 py-3 text-sm"
+                  className="flex flex-wrap justify-between gap-2 rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3.5 text-sm"
                 >
                   <span className="text-slate-200">
                     Market #{h.marketId} · {formatMusdc(h.proposed)}

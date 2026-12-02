@@ -44,10 +44,10 @@ export default function DiscoverPage() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-slate-50">Discover markets</h1>
-        <p className="mt-1 text-sm leading-relaxed text-slate-400">
+        <h1 className="text-3xl font-bold tracking-tight text-slate-50">Discover markets</h1>
+        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
           Live PREDICT pm-AMM markets on Solana Devnet. Probabilities come from the AMM&apos;s
           current reserves; liquidity is the pool value (not volume — volume is not
           on-chain). Markets refresh every 15 seconds.
@@ -68,7 +68,7 @@ export default function DiscoverPage() {
             type="button"
             onClick={() => setTab(t.id)}
             className={cn(
-              "rounded-full border px-4 py-1.5 text-sm font-medium",
+              "min-h-[40px] rounded-full border px-4 py-2 text-sm font-medium",
               tab === t.id
                 ? "border-green-400 bg-green-400/15 text-green-300"
                 : "border-slate-500/30 text-slate-300 hover:border-green-400/50",
@@ -90,12 +90,12 @@ export default function DiscoverPage() {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Search markets…"
-          className="min-w-56 flex-1 rounded-md border border-slate-500/30 bg-[#0B1220] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500"
+          className="min-w-56 flex-1 rounded-lg border border-slate-500/30 bg-[#0B1220] px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
         />
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value)}
-          className="rounded-md border border-slate-500/30 bg-[#0B1220] px-3 py-2 text-sm text-slate-100"
+          className="rounded-lg border border-slate-500/30 bg-[#0B1220] px-3 py-2.5 text-sm text-slate-100"
         >
           {CATEGORIES.map((c) => (
             <option key={c} value={c}>
@@ -106,7 +106,7 @@ export default function DiscoverPage() {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="rounded-md border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
         >
           Refresh now
         </button>
@@ -122,7 +122,7 @@ export default function DiscoverPage() {
             <button
               type="button"
               onClick={() => void refresh()}
-              className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+              className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
             >
               Retry
             </button>
@@ -144,7 +144,7 @@ export default function DiscoverPage() {
           }
         />
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((m) => (
             <MarketCard key={m.pda.toBase58()} market={m} />
           ))}

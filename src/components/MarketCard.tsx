@@ -19,10 +19,10 @@ export function MarketCard({ market }: { market: MarketView }) {
   return (
     <Link
       href={`/market/${market.marketId}`}
-      className="block rounded-xl border border-slate-500/20 bg-[#0B1220] p-4 transition-colors hover:border-green-400/40 hover:bg-[#101a33]"
+      className="block rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-green-400/40 hover:shadow-lg hover:shadow-black/30"
     >
       <div className="flex items-start justify-between gap-3">
-        <h3 className="font-semibold leading-snug text-slate-100">{market.name}</h3>
+        <h3 className="text-base font-semibold leading-snug text-slate-100">{market.name}</h3>
         <span
           className={cn(
             "shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium capitalize",
@@ -33,35 +33,44 @@ export function MarketCard({ market }: { market: MarketView }) {
         </span>
       </div>
 
-      <div className="mt-3 flex items-center gap-2 text-sm">
-        <span className="font-semibold text-green-400">YES {formatPrice(market.yesPrice)}</span>
-        <span className="text-slate-500">·</span>
-        <span className="font-semibold text-red-400">NO {formatPrice(noPrice)}</span>
+      {/* Probability is the focal point: big numbers, labels small. */}
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">YES</p>
+          <p className="tabular mt-0.5 text-2xl font-bold text-green-400">
+            {formatPrice(market.yesPrice)}
+          </p>
+        </div>
+        <div className="text-right">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">NO</p>
+          <p className="tabular mt-0.5 text-2xl font-bold text-red-400">
+            {formatPrice(noPrice)}
+          </p>
+        </div>
       </div>
 
       {/* Probability bar: YES share in green, NO share in red */}
-      <div className="mt-2 flex h-2 overflow-hidden rounded-full bg-slate-700/60">
+      <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-700/60">
         <div className="bg-green-500" style={{ width: `${market.yesPrice * 100}%` }} />
         <div className="flex-1 bg-red-500/80" />
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
-        <span className="rounded-full border border-slate-500/25 px-2 py-0.5">{market.category}</span>
-        <span>
-          Liquidity <span className="tabular text-slate-200">{formatMusdc(market.liquidityMicro)}</span>
+      <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+        <span className="rounded-full border border-slate-500/25 px-2 py-0.5 text-slate-400">
+          {market.category}
         </span>
         <span>
+          Liquidity <span className="tabular text-slate-300">{formatMusdc(market.liquidityMicro)}</span>
+        </span>
+        <span className="tabular">
           {market.status === "active" ? (
-            <>
-              Closes in <span className="tabular text-slate-200">{formatTimeLeft(secondsLeft)}</span>
-            </>
+            <>Closes in {formatTimeLeft(secondsLeft)}</>
           ) : market.status === "expired" ? (
             "Awaiting resolution"
           ) : (
             "Resolved"
           )}
         </span>
-        <span className="text-slate-500">#{market.marketId}</span>
       </div>
     </Link>
   );

@@ -47,7 +47,7 @@ export function FeedList({
         action={
           <Link
             href="/discover"
-            className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+            className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
           >
             Discover markets
           </Link>
@@ -60,7 +60,7 @@ export function FeedList({
       {items.map((item) => (
         <li
           key={item.id}
-          className="rounded-lg border border-slate-500/20 bg-[#0B1220] px-4 py-3"
+          className="rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3.5 transition-colors hover:border-slate-500/40"
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm">
@@ -106,7 +106,7 @@ export function FeedList({
               <button
                 type="button"
                 onClick={() => onCopy(item)}
-                className="rounded-md border border-green-400/40 px-2 py-1 font-semibold text-green-300 hover:bg-green-400/10"
+                className="rounded-lg border border-green-400/40 px-2 py-1 font-semibold text-green-300 hover:bg-green-400/10"
               >
                 Copy this trade
               </button>

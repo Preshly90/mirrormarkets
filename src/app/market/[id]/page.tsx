@@ -47,7 +47,7 @@ export default function MarketDetailPage({
           <button
             type="button"
             onClick={() => void refresh()}
-            className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+            className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
           >
             Retry
           </button>
@@ -68,7 +68,7 @@ export default function MarketDetailPage({
         action={
           <Link
             href="/discover"
-            className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+            className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
           >
             Back to Discover
           </Link>
@@ -82,14 +82,14 @@ export default function MarketDetailPage({
   const winning = market.account.winningSide;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <Link href="/discover" className="text-sm font-semibold text-green-400 hover:text-green-300">
         ← Back to Discover
       </Link>
 
-      <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
+      <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <h1 className="max-w-2xl text-2xl font-bold leading-snug text-slate-50">
+          <h1 className="max-w-2xl text-3xl font-bold leading-tight tracking-tight text-slate-50">
             {market.name}
           </h1>
           <span
@@ -111,13 +111,13 @@ export default function MarketDetailPage({
         </div>
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
-          <div className="rounded-lg bg-[#0A1128] px-4 py-3">
+          <div className="rounded-xl bg-[#0A1128] px-4 py-3.5">
             <p className="text-xs uppercase tracking-wide text-slate-500">YES price</p>
             <p className="tabular mt-1 text-2xl font-bold text-green-400">
               {formatPrice(market.yesPrice)}
             </p>
           </div>
-          <div className="rounded-lg bg-[#0A1128] px-4 py-3">
+          <div className="rounded-xl bg-[#0A1128] px-4 py-3.5">
             <p className="text-xs uppercase tracking-wide text-slate-500">NO price</p>
             <p className="tabular mt-1 text-2xl font-bold text-red-400">{formatPrice(noPrice)}</p>
           </div>
@@ -154,7 +154,7 @@ export default function MarketDetailPage({
           </div>
         </dl>
 
-        <div className="mt-5 rounded-lg border border-slate-500/20 bg-[#0A1128] px-4 py-3 text-sm leading-relaxed">
+        <div className="mt-5 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm leading-relaxed">
           <p className="font-semibold text-slate-200">Resolution — creator-controlled</p>
           <p className="mt-1 text-slate-400">
             This market is resolved manually by its creator. There is no oracle and no

@@ -108,12 +108,12 @@ export default function TraderProfilePage({
       : "—";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <Link href="/traders" className="text-sm font-semibold text-green-400 hover:text-green-300">
         ← All traders
       </Link>
 
-      <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
+      <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
         {loading ? (
           <p className="text-sm text-slate-400">Loading profile…</p>
         ) : error ? (
@@ -121,37 +121,45 @@ export default function TraderProfilePage({
         ) : (
           <>
             <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-bold text-slate-50">
-                  {stats?.username ?? stats?.displayName ?? "Trader"}
-                </h1>
-                <p className="mt-1 text-sm text-slate-400">
-                  <AccountLink address={address} />
-                </p>
-                {stats?.bio ? (
-                  <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-300">{stats.bio}</p>
-                ) : (
-                  <p className="mt-2 text-sm text-slate-500">No bio yet.</p>
-                )}
-                <p className="mt-2 text-sm text-slate-400">
-                  <span className="tabular font-semibold text-slate-100">{stats?.followers ?? 0}</span>{" "}
-                  followers ·{" "}
-                  <span className="tabular font-semibold text-slate-100">{stats?.following ?? 0}</span>{" "}
-                  following
-                </p>
+              <div className="flex min-w-0 items-start gap-4">
+                <span
+                  aria-hidden
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border border-green-400/30 bg-green-400/10 text-2xl font-bold text-green-300"
+                >
+                  {((stats?.username ?? stats?.displayName ?? "T").trim().charAt(0) || "T").toUpperCase()}
+                </span>
+                <div className="min-w-0">
+                  <h1 className="text-3xl font-bold tracking-tight text-slate-50">
+                    {stats?.username ?? stats?.displayName ?? "Trader"}
+                  </h1>
+                  <p className="mt-1 text-sm text-slate-400">
+                    <AccountLink address={address} />
+                  </p>
+                  {stats?.bio ? (
+                    <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-300">{stats.bio}</p>
+                  ) : (
+                    <p className="mt-2 text-sm text-slate-500">No bio yet.</p>
+                  )}
+                  <p className="mt-2 text-sm text-slate-400">
+                    <span className="tabular font-semibold text-slate-100">{stats?.followers ?? 0}</span>{" "}
+                    followers ·{" "}
+                    <span className="tabular font-semibold text-slate-100">{stats?.following ?? 0}</span>{" "}
+                    following
+                  </p>
+                </div>
               </div>
-              <div className="flex flex-col gap-2">
+              <div className="flex w-full flex-col gap-2 sm:w-auto">
                 <button
                   type="button"
                   onClick={() => void toggleFollow()}
                   disabled={followBusy || ownProfile}
-                  className="rounded-md bg-green-500 px-4 py-2 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                  className="min-h-[44px] rounded-lg bg-green-500 px-5 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
                 >
                   {ownProfile ? "This is you" : following ? "Unfollow" : "Follow"}
                 </button>
                 <Link
                   href={`/copy?leader=${address}`}
-                  className="rounded-md border border-green-400/40 px-4 py-2 text-center font-semibold text-green-300 hover:bg-green-400/10"
+                  className="min-h-[44px] rounded-lg border border-green-400/40 px-5 py-2.5 text-center font-semibold text-green-300 hover:bg-green-400/10"
                 >
                   Copy Trader
                 </Link>
@@ -166,12 +174,12 @@ export default function TraderProfilePage({
                 unavailable until then. On-chain stats below still work from verified trades.
               </p>
             ) : !authenticated ? (
-              <div className="mt-3 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3">
                 <button
                   type="button"
                   onClick={() => void signIn()}
                   disabled={signingIn}
-                  className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 disabled:opacity-50 hover:border-green-400/50"
+                  className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 disabled:opacity-50 hover:border-green-400/50"
                 >
                   {signingIn ? "Signing in…" : "Sign in with wallet (SIWS)"}
                 </button>
@@ -181,7 +189,7 @@ export default function TraderProfilePage({
               <button
                 type="button"
                 onClick={signOut}
-                className="mt-3 rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-red-400/50"
+                className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-red-400/50"
               >
                 Sign out
               </button>
@@ -191,7 +199,7 @@ export default function TraderProfilePage({
       </div>
 
       <div>
-        <h2 className="text-lg font-bold text-slate-50">Verified performance</h2>
+        <h2 className="text-lg font-bold tracking-tight text-slate-50">Verified performance</h2>
         <p className="mt-1 text-sm text-slate-400">
           From verified on-chain trades only. Accuracy counts resolved markets; ROI is
           realized P&amp;L ÷ total staked.
@@ -206,10 +214,10 @@ export default function TraderProfilePage({
                 that.
               </p>
             }
-            className="mt-4"
+            className="mt-4 py-6"
           />
         ) : (
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard
               label="Accuracy (resolved only)"
               value={accuracy}
@@ -235,7 +243,7 @@ export default function TraderProfilePage({
       </div>
 
       <div>
-        <h2 className="text-lg font-bold text-slate-50">Recent activity</h2>
+        <h2 className="text-lg font-bold tracking-tight text-slate-50">Recent activity</h2>
         <div className="mt-4">
           {traderActivity.length === 0 ? (
             <EmptyState
@@ -246,6 +254,7 @@ export default function TraderProfilePage({
                   MirrorMarkets appear here once the server records them (Supabase required).
                 </p>
               }
+              className="py-6"
             />
           ) : (
             <FeedList items={traderActivity} />

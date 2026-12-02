@@ -122,9 +122,9 @@ export default function LeaderboardPage() {
   const board = BOARDS.find((b) => b.kind === activeBoard) ?? BOARDS[0];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold text-slate-50">Leaderboard</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-50">Leaderboard</h1>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
           Five separate rankings, each gated on sample size. A trader with fewer than 5
           resolved predictions can never top the accuracy board, and a trader with
@@ -134,7 +134,7 @@ export default function LeaderboardPage() {
       </div>
 
       {!supabaseConfigured() ? (
-        <div className="rounded-lg border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm leading-relaxed text-amber-100/90">
+        <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm leading-relaxed text-amber-100/90">
           Leaderboards are computed from the verified-trade index in Supabase, which is
           not configured yet. The demo wallets below are listed as illustrative entries
           with no verified history — they are not ranked.
@@ -148,7 +148,7 @@ export default function LeaderboardPage() {
             type="button"
             onClick={() => setActiveBoard(b.kind)}
             className={cn(
-              "rounded-full border px-4 py-1.5 text-sm font-medium",
+              "min-h-[40px] rounded-full border px-4 py-2 text-sm font-medium",
               activeBoard === b.kind
                 ? "border-green-400 bg-green-400/15 text-green-300"
                 : "border-slate-500/30 text-slate-300 hover:border-green-400/50",
@@ -159,10 +159,10 @@ export default function LeaderboardPage() {
         ))}
       </div>
 
-      <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-        <h2 className="text-lg font-semibold text-slate-100">{board.title}</h2>
+      <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-100">{board.title}</h2>
         <p className="mt-1 text-sm text-slate-400">{board.blurb}</p>
-        <div className="mt-4">
+        <div className="mt-5">
           {loading ? (
             <p className="text-sm text-slate-400">Loading rankings…</p>
           ) : ranked.length === 0 ? (
@@ -174,16 +174,26 @@ export default function LeaderboardPage() {
                   only from verified on-chain trades — nothing is ranked on promises.
                 </p>
               }
+              className="py-6"
             />
           ) : (
             <ol className="space-y-2">
               {ranked.map((entry) => (
                 <li
                   key={entry.walletAddress}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-500/20 bg-[#0A1128] px-4 py-3 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm transition-colors hover:border-slate-500/40"
                 >
-                  <span className="flex items-center gap-3">
-                    <span className="tabular w-6 font-bold text-slate-100">#{entry.rank}</span>
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span
+                      className={cn(
+                        "tabular flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                        entry.rank <= 3
+                          ? "border border-green-400/40 bg-green-400/10 text-green-300"
+                          : "border border-slate-500/30 text-slate-400",
+                      )}
+                    >
+                      {entry.rank}
+                    </span>
                     <Link
                       href={`/trader/${entry.walletAddress}`}
                       className="font-semibold text-slate-100 hover:text-green-300"
@@ -203,17 +213,17 @@ export default function LeaderboardPage() {
       </div>
 
       {/* Demo wallets — illustrative only, never ranked */}
-      <div className="rounded-xl border border-slate-500/20 bg-[#0B1220] p-5">
-        <h2 className="text-lg font-semibold text-slate-100">Demo wallets (illustrative)</h2>
+      <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
+        <h2 className="text-lg font-semibold tracking-tight text-slate-100">Demo wallets (illustrative)</h2>
         <p className="mt-1 text-sm text-slate-400">
           The three demo wallets for the judge walkthrough. They carry no verified
           history yet, so they are not ranked on any board.
         </p>
-        <ul className="mt-3 space-y-2 text-sm">
+        <ul className="mt-4 space-y-2 text-sm">
           {DEMO_WALLETS.map((w) => (
             <li
               key={w.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-500/20 bg-[#0A1128] px-4 py-3"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5"
             >
               <span className="font-semibold text-slate-100">
                 {w.label} <span className="font-normal text-slate-400">— {w.role}</span>

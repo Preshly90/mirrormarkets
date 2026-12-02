@@ -31,38 +31,38 @@ export default function Home() {
   }
 
   return (
-    <div className="space-y-10">
+    <div className="space-y-12">
       {/* Hero */}
-      <section className="rounded-2xl border border-slate-500/20 bg-[#0B1220] px-6 py-10 text-center sm:px-10">
-        <p className="text-xs font-semibold uppercase tracking-widest text-green-400">
+      <section className="px-1 pb-2 pt-6 text-center sm:pt-10">
+        <p className="inline-flex items-center rounded-full border border-green-400/30 bg-green-400/10 px-3 py-1 text-xs font-semibold text-green-300">
           Social prediction trading · Solana Devnet · PREDICT pm-AMM
         </p>
-        <h1 className="mx-auto mt-3 max-w-2xl text-3xl font-bold leading-tight tracking-tight text-slate-50 sm:text-4xl">
+        <h1 className="mx-auto mt-5 max-w-3xl text-4xl font-bold leading-[1.05] tracking-tight text-slate-50 sm:text-5xl lg:text-6xl">
           Don&apos;t just predict. Follow the people who get it right.
         </h1>
-        <p className="mx-auto mt-3 max-w-xl text-base leading-relaxed text-slate-400">
+        <p className="mx-auto mt-4 max-w-xl text-base leading-relaxed text-slate-400 sm:text-lg">
           Discover YES/NO prediction markets, trade them with play-money mUSDC, follow
           forecasters with verified on-chain records, and copy their trades — signed by
           your own wallet, never automatically.
         </p>
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+        <div className="mx-auto mt-7 flex max-w-md flex-col items-center gap-3 sm:max-w-none sm:flex-row sm:justify-center">
           <button
             type="button"
             onClick={tryDemo}
-            className="rounded-md bg-green-500 px-6 py-3 font-semibold text-white hover:bg-green-600"
+            className="min-h-[48px] w-full rounded-lg bg-green-500 px-7 py-3.5 text-base font-semibold text-white shadow-lg shadow-green-500/25 transition hover:bg-green-600 sm:w-auto"
           >
             Try Demo — get a test wallet
           </button>
           <Link
             href="/discover"
-            className="rounded-md border border-slate-500/30 px-6 py-3 font-semibold text-slate-100 hover:border-green-400/50 hover:text-green-300"
+            className="min-h-[48px] w-full rounded-lg border border-slate-500/30 px-7 py-3.5 text-center text-base font-semibold text-slate-100 transition hover:border-green-400/50 hover:text-green-300 sm:w-auto"
           >
             Discover markets
           </Link>
         </div>
 
         {demoStarted ? (
-          <div className="mx-auto mt-6 max-w-md rounded-lg border border-green-400/30 bg-green-400/5 px-4 py-3 text-left text-sm">
+          <div className="mx-auto mt-7 max-w-md rounded-2xl border border-green-400/30 bg-green-400/5 px-5 py-4 text-left text-sm shadow-lg shadow-black/20">
             <p className="font-semibold text-green-300">
               Demo wallet ready — {identity.label}
             </p>
@@ -74,7 +74,7 @@ export default function Home() {
               {balances ? formatHumanUsdc(balances.usdc) : "loading…"} · SOL{" "}
               {balances ? balances.sol.toFixed(4) : "…"} · status: {status}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs leading-relaxed text-slate-400">
               Test tokens with no monetary value. The faucet tops this wallet up with
               1,000 mUSDC when it runs low. It does not add SOL — every trade still needs
               a little SOL for the network fee.
@@ -84,7 +84,7 @@ export default function Home() {
             </Link>
           </div>
         ) : (
-          <p className="mt-4 text-xs text-slate-500">
+          <p className="mx-auto mt-5 max-w-md text-xs leading-relaxed text-slate-500">
             Try Demo provisions a Devnet burner wallet in this browser (key stored in
             localStorage — devnet play money only, never use this pattern for real funds).
           </p>
@@ -94,7 +94,7 @@ export default function Home() {
       {/* Trending markets */}
       <section>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-bold text-slate-50">Trending markets</h2>
+          <h2 className="text-xl font-bold tracking-tight text-slate-50">Trending markets</h2>
           <Link href="/discover" className="text-sm font-semibold text-green-400 hover:text-green-300">
             View all →
           </Link>
@@ -109,7 +109,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => void refresh()}
-                className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+                className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
               >
                 Retry
               </button>
@@ -131,7 +131,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={() => void refresh()}
-                className="rounded-md bg-green-500 px-4 py-2 text-sm font-semibold text-white hover:bg-green-600"
+                className="rounded-lg bg-green-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-600"
               >
                 Refresh
               </button>
@@ -140,12 +140,12 @@ export default function Home() {
           />
         ) : (
           <>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {trending.map((m) => (
                 <MarketCard key={m.pda.toBase58()} market={m} />
               ))}
             </div>
-            <p className="mt-3 text-xs text-slate-500">
+            <p className="mt-4 text-xs text-slate-500">
               {active.length} active market{active.length === 1 ? "" : "s"} ·{" "}
               {markets.length} listed on Devnet · updated{" "}
               {updatedAt ? new Date(updatedAt).toLocaleTimeString() : "—"} · refreshes every 15s
@@ -157,7 +157,7 @@ export default function Home() {
       {/* Featured traders */}
       <section>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-bold text-slate-50">Featured traders</h2>
+          <h2 className="text-xl font-bold tracking-tight text-slate-50">Featured traders</h2>
           <Link href="/traders" className="text-sm font-semibold text-green-400 hover:text-green-300">
             All traders →
           </Link>
@@ -166,7 +166,7 @@ export default function Home() {
           The three demo wallets for the judge walkthrough. Their stats come only from
           verified on-chain trades — nothing here is invented.
         </p>
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
+        <div className="mt-5 grid gap-5 sm:grid-cols-3">
           {DEMO_WALLETS.map((w) => (
             <TraderCard
               key={w.id}
@@ -174,7 +174,7 @@ export default function Home() {
             />
           ))}
         </div>
-        <p className="mt-3 text-xs text-slate-500">
+        <p className="mt-4 text-xs text-slate-500">
           Demo-wallet addresses are provisioned per browser. Switch wallets in the bar
           above to see a demo trader&apos;s address and balance, then open their profile.
         </p>
@@ -183,12 +183,12 @@ export default function Home() {
       {/* Live activity */}
       <section>
         <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-bold text-slate-50">Live activity</h2>
+          <h2 className="text-xl font-bold tracking-tight text-slate-50">Live activity</h2>
           <Link href="/copy" className="text-sm font-semibold text-green-400 hover:text-green-300">
             Copy trading →
           </Link>
         </div>
-        <div className="mt-4">
+        <div className="mt-5">
           <FeedList items={feedItems} loading={feedLoading} />
         </div>
       </section>

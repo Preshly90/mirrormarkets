@@ -39,8 +39,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     >
       <body className="min-h-full flex flex-col">
         <WalletProvider>
-          <header className="border-b border-slate-500/20 bg-[#0B1220]">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <header className="sticky top-0 z-40 border-b border-slate-500/20 bg-[#0B1220]/90 backdrop-blur">
+            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
               <Link href="/" className="flex items-baseline gap-2">
                 <span className="text-xl font-bold tracking-tight text-slate-50">
                   Mirror<span className="text-green-400">Markets</span>
@@ -54,7 +54,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className="rounded-md px-3 py-1.5 text-slate-300 hover:bg-white/5 hover:text-white"
+                    className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
                   >
                     {item.label}
                   </Link>
@@ -66,7 +66,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+          <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">{children}</main>
 
           <footer className="border-t border-slate-500/20 bg-[#0B1220]">
             <div className="mx-auto max-w-6xl px-4 py-6">

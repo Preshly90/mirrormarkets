@@ -17,7 +17,7 @@ export function StatCard({
   return (
     <div
       className={cn(
-        "rounded-lg border border-slate-500/20 bg-[#0B1220] px-4 py-3",
+        "rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3.5",
         className,
       )}
     >

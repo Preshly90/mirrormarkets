@@ -26,7 +26,7 @@ export function WalletBar() {
           onChange={(e) =>
             switchWallet(e.target.value as (typeof ALL_WALLETS)[number]["id"])
           }
-          className="rounded-md border border-slate-500/30 bg-[#151D32] px-2 py-1.5 text-sm text-slate-100"
+          className="rounded-lg border border-slate-500/30 bg-[#151D32] px-2 py-2 text-sm text-slate-100"
         >
           {ALL_WALLETS.map((w) => (
             <option key={w.id} value={w.id}>
@@ -77,7 +77,7 @@ export function WalletBar() {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="rounded-md border border-slate-500/30 px-2 py-1 text-xs text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          className="rounded-lg border border-slate-500/30 px-2 py-1.5 text-xs text-slate-200 hover:border-green-400/50 hover:text-green-300"
         >
           Refresh
         </button>
