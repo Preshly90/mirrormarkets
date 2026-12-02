@@ -149,6 +149,31 @@ settlement: zero balances, realised P&L preserved; 2 new unit tests,
 76/76 green), and the two position rows were repaired to the claim
 settlements. Future recomputes preserve claimed settlements.
 
+## QA verification round — effect on the demo wallets' figures (2026-12-02 ~03:40–03:55 WAT)
+
+The audit fix batch's live devnet verification round traded with the DEMO
+wallets (not throwaway wallets), so Trader A's public figures changed:
+- A now has **6 trades** (2 original + 4 QA-round buys of 5 mUSDC each on
+  markets #8407003223445, #229038059025531, #134024729579779,
+  #49009518221096), **2 resolved markets, 1 correct**, realised
+  **+525,618 micro (+0.53 mUSDC)**, total staked 30 mUSDC, **ROI +1.75%**.
+  The drop from +5.53 mUSDC is the deliberate losing-only claim test
+  (market #134024729579779: 5 mUSDC in, resolved NO, claimed 0, realised
+  −5,000,000). Three QA markets are still unresolved (open YES positions of
+  8,624,494 micro each).
+- B now has **2 trades** (original copy + the item-4 copy on
+  #49009518221096, still unresolved), 1/1 resolved, realised +643,424 micro
+  (+0.64 mUSDC), ROI +12.9%.
+- These are real, verified trades — the figures are honest, not a display
+  bug. A stats recompute was re-run with SIWS sessions as A and B
+  (2026-12-02 ~03:56 WAT) to bring the stats current after the round; the
+  claimed positions survived recompute (A #267361431037972 still zeroed,
+  claimed, +5,525,618; A #134024729579779 zeroed, claimed, −5,000,000).
+- Demo implication: Trader A is no longer the clean "+55% forecaster" for
+  the judge walkthrough — his record now includes the QA test trades. The
+  10-step demo will create fresh markets and trades; do not delete the QA
+  trades from the index to polish the numbers.
+
 ## QA audit devnet verification round — 2026-12-02 ~04:50 WAT
 
 All audit items 4–9 PASS live on devnet (scripts `scripts/audit-verify-round.ts` /
