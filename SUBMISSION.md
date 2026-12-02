@@ -112,5 +112,19 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
   micro), while the on-chain balance changes were 15,523,099 / 3,143,300 —
   deltas of 2,519 / 124 micro from quote-vs-actual execution, the same gap
   any live trade would show.
+- **QA audit fixes (2026-12-02, all 9 findings):** operation-specific tx
+  verification via the official PREDICT IDL (swap/claim instructions,
+  market PDA, signer, amount, token-balance deltas); idempotent copy
+  execution; SIWS auth on all write endpoints; copy events for buys only;
+  server-side copy amount caps; chronological position ledger with pro-rata
+  cost basis and per-market accuracy; zero-payout claim settlement; a
+  `claims` ledger table so recomputes never resurrect claimed balances;
+  atomic nonce consumption. 142/142 unit tests pass. Honest residual
+  limits: the verifier does not prove fair pricing (quoted `expectedOut` is
+  not equality-checked — on-chain accrual moves realised price), inspects
+  top-level instructions only, and trusts the configured RPC for balances.
+  Live devnet verification of the fixed paths is in progress (fresh-market
+  copy flow, oversized-copy rejection, non-swap/non-claim rejection,
+  losing-only claim + recompute, idempotent re-runs).
 - Beginner-friendly trade panel live since 2026-12-02 (plain-language errors,
   pre-flight SOL check, corrected average price, YES/NO explainers).

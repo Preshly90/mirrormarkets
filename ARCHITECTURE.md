@@ -408,6 +408,11 @@ solana-mirrormarkets/
 | R14 | Vercel credentials may not exist | No public URL | Build deploy-ready (`vercel.json`, env docs); deploy only if credentials allow; otherwise report as blocked |
 | R15 | Faucet 1 claim/wallet/hour | Demo wallets can run dry mid-demo | Three pre-funded demo wallets (A/B/C) prepared in advance; faucet proxy rate-limited server-side |
 | R16 | Copy-trade race: leader trade + follower quote minutes apart | Stale quote, slippage failure | Copy preview fetches a FRESH `quoteSwap` at review time; `minOutput` 1% slippage; quote expiry countdown in the UI |
+| R17 | Tx verification was program-ID-only (any successful PREDICT tx could be recorded as any swap/claim with arbitrary metadata) | Corrupted trades, positions, copy events, reputation stats | **Fixed 2026-12-02 (QA audit Finding 2):** `verifyTransaction` now decodes instructions with Anchor's `BorshCoder` over the official `@pm-amm/sdk` IDL — swap requires the swap instruction for the submitted market PDA, matching signer/direction/`amount_in`, and pre/post token-balance deltas; claim requires `claim_winnings` for the exact PDA with matching burns/payout. Residual limits (documented in `verify.ts`): no fair-price proof (`expectedOutMicro` not equality-checked — on-chain accrual moves realised price), top-level instructions only, balances trust the configured RPC |
+| R18 | Copy execution rejected the trade it just recorded (409 on duplicate signature); concurrent re-submits could double-report | Copy event stuck pending despite a successful on-chain swap; misleading error state | **Fixed 2026-12-02 (Finding 1):** `/api/copy/execute` is idempotent — an existing trade is reused only when all 7 fields match the event (wallet, market, side, `is_copy`, `leader_trade_id`, amount); any mismatch → 409; the conditional event update is checked (409 if no row updated) |
+| R19 | Write endpoints accepted a wallet address from the request body with no session check | Impersonated submissions, event-ownership bypass, endpoint abuse | **Fixed 2026-12-02 (Finding 3):** `requireSession` + wallet-match on `/api/trades/record`, `/api/claims/record`, `/api/copy/execute` (session must equal the event's follower), `/api/stats/recompute` (wallet derived from the session); all browser callers send `Authorization: Bearer <SIWS JWT>` |
+| R20 | ROI / realised P&L mixed units (sell `amount_micro` is tokens, not USDC) and accuracy counted every fill as a prediction | Wrong ROI/P&L for sellers; inflated resolved counts (Trader A showed 2 for 1 market) | **Fixed 2026-12-02 (Finding 6):** chronological position ledger (`src/lib/analytics/ledger.ts`) — buys add tokens + USDC cost, sells realise pro-rata cost basis, resolution values winning tokens at 1 mUSDC; ROI denominator = USDC deployed only; accuracy is per-market (Trader A now 1 resolved prediction for 1 market) |
+| R21 | Recompute rebuilt positions from trades only, resurrecting claimed balances; losing-only claims never settled | Claimed positions reappearing as open/claimable; losing positions lingering after burn | **Fixed 2026-12-02 (Findings 7+8):** `claims` table (migration `0005_claims.sql`: unique signature, wallet, market, payout, slot) written by `/api/claims/record`; zero-payout settlements now settle losing-only rows; `/api/stats/recompute` replays claims and preserves settlements (`settleRebuiltPosition` / `settleRebuiltPositionWithClaim`) |
 
 ---
 
@@ -435,7 +440,7 @@ variable is missing when a social feature is used, and the UI shows a graceful
 
 ## 5. Database schema (Supabase PostgreSQL + RLS)
 
-Eight tables, per the canonical spec. Money is always stored in **raw micro-units**
+Ten tables, per the canonical spec plus the audit-driven `claims` ledger (2026-12-02). Money is always stored in **raw micro-units**
 (`bigint`, 6 decimals) with a human-readable mirror where useful. The chain is the
 source of truth; these tables index verified chain activity plus social data.
 
@@ -603,6 +608,23 @@ create table public.auth_nonces (
   created_at timestamptz not null default now()
 );
 create index auth_nonces_wallet_idx on public.auth_nonces (wallet_address);
+
+-- 0010_claims.sql  (QA audit Finding 8, 2026-12-02: verified-claim ledger so
+-- recomputes never resurrect claimed balances; written by /api/claims/record)
+create table public.claims (
+  id uuid primary key default gen_random_uuid(),
+  signature text not null unique,        -- claimWinnings tx signature
+  wallet_id uuid not null references public.profiles(id) on delete cascade,
+  wallet_address text not null,
+  market_id bigint not null references public.markets(market_id),
+  payout_micro bigint not null default 0 check (payout_micro >= 0), -- mUSDC paid (0 for losing-only claims)
+  slot bigint,
+  created_at timestamptz not null default now()
+);
+create index claims_wallet_idx on public.claims (wallet_id, market_id);
+create index claims_signature_idx on public.claims (signature);
+alter table public.claims enable row level security;
+create policy "claims read" on public.claims for select using (true);
 ```
 
 ### RLS policies (all tables: `alter table … enable row level security`)
@@ -643,6 +665,9 @@ create policy "positions read" on public.positions for select using (true);
 create policy "user_stats read" on public.user_stats for select using (true);
 
 -- auth_nonces: no user access at all (service-role only; no policies = deny by default).
+
+-- claims: public read; writes are service-role only (server verifies the claim tx first).
+create policy "claims read" on public.claims for select using (true);
 ```
 
 ### Integrity rules enforced in the DB (not just the app)
