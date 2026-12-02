@@ -12,6 +12,12 @@ import { useWallet } from "@/components/WalletProvider";
 import { getConnection } from "@/lib/solana/connection";
 import { verifyTransaction } from "@/lib/predict/verify";
 import { formatHumanUsdc, formatMusdc, formatPrice, shortAddress } from "@/lib/utils/format";
+import {
+  friendlyQuoteError,
+  friendlyTradeError,
+  MIN_SOL_FOR_FEES,
+  NO_SOL_MESSAGE,
+} from "@/lib/errors/friendly";
 import { TxLink } from "@/components/TxLink";
 import { Disclaimer } from "@/components/Disclaimer";
 
@@ -122,6 +128,14 @@ export function CopyModal({
       setError(validation.failures.join(" "));
       return;
     }
+    // Pre-flight: every Solana trade needs a little SOL for the network fee.
+    // A wallet with play mUSDC but 0 SOL would fail in simulation with dev
+    // jargon — stop here with a plain message instead. Balances is null
+    // until loaded; then the swap's friendly error covers the failure.
+    if (balances && balances.sol < MIN_SOL_FOR_FEES) {
+      setError(NO_SOL_MESSAGE);
+      return;
+    }
     // Fresh quote immediately before signing (never the leader's quote).
     let fresh: TradeQuote;
     try {
@@ -131,7 +145,7 @@ export function CopyModal({
         micro(evaluation.proposedAmountMicro),
       );
     } catch (e) {
-      setError(`Could not re-quote before signing: ${(e as Error).message}`);
+      setError(friendlyQuoteError(e));
       return;
     }
     setPhase("signing");
@@ -181,7 +195,7 @@ export function CopyModal({
       await refresh();
       onExecuted?.();
     } catch (e) {
-      setError(`Copy failed: ${(e as Error).message}`);
+      setError(friendlyTradeError(e, "copy"));
       setPhase("review");
     }
   }
@@ -266,6 +280,14 @@ export function CopyModal({
                 </dd>
               </div>
             </dl>
+
+            {balances && balances.sol < MIN_SOL_FOR_FEES ? (
+              <p className="mt-3 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs leading-relaxed text-amber-200">
+                Your wallet has {balances.sol.toFixed(4)} SOL — every trade needs a little SOL
+                for the network fee, and this wallet only holds play mUSDC. Get free devnet SOL
+                for this wallet, or switch to a pre-funded demo wallet (Trader A, B or C).
+              </p>
+            ) : null}
 
             {!evaluation.eligible ? (
               <div className="mt-4 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm leading-relaxed text-red-200">

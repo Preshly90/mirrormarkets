@@ -9,6 +9,12 @@ import { useBalances } from "@/hooks/useBalances";
 import { getConnection } from "@/lib/solana/connection";
 import { verifyTransaction } from "@/lib/predict/verify";
 import { formatHumanUsdc, formatMusdc, formatPrice } from "@/lib/utils/format";
+import {
+  friendlyQuoteError,
+  friendlyTradeError,
+  MIN_SOL_FOR_FEES,
+  NO_SOL_MESSAGE,
+} from "@/lib/errors/friendly";
 import { TxLink } from "@/components/TxLink";
 import { cn } from "@/lib/utils/cn";
 
@@ -121,12 +127,20 @@ export function TradeTicket({ market }: { market: MarketView }) {
       );
       return;
     }
+    // Pre-flight: every Solana trade needs a little SOL for the network fee.
+    // A wallet with play mUSDC but 0 SOL (the usual demo-wallet state) would
+    // fail in simulation with dev jargon — stop here with a plain message
+    // instead. Only enforce once balances have actually loaded.
+    if (!balances.loading && balances.error === null && balances.sol < MIN_SOL_FOR_FEES) {
+      setError(NO_SOL_MESSAGE);
+      return;
+    }
     // FRESH quote at signing time — never sign on a stale quote.
     let fresh: TradeQuote;
     try {
       fresh = getTradeQuote(market.account, buyDirection(side), amountMicro);
     } catch (e) {
-      setError(`Could not re-quote before signing: ${(e as Error).message}`);
+      setError(friendlyQuoteError(e));
       return;
     }
     if (quote && isQuoteStale(quote)) {
@@ -158,7 +172,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
       await refreshWallet();
       await balances.refresh();
     } catch (e) {
-      setError(`Trade failed: ${(e as Error).message}`);
+      setError(friendlyTradeError(e, "trade"));
       setPhase("idle");
     }
   }
@@ -255,6 +269,9 @@ export function TradeTicket({ market }: { market: MarketView }) {
           <span className="tabular text-sm opacity-80">{formatPrice(1 - market.yesPrice)}</span>
         </button>
       </div>
+      <p className="mt-2 text-xs leading-relaxed text-slate-500">
+        1 YES token pays 1 mUSDC if YES wins, and 0 if NO wins. 1 NO token is the reverse.
+      </p>
 
       <label htmlFor="trade-amount" className="mt-4 block text-sm text-slate-400">
         Amount (mUSDC)
@@ -286,39 +303,52 @@ export function TradeTicket({ market }: { market: MarketView }) {
         </span>{" "}
         in this market.
       </p>
+      {!balances.loading && balances.error === null && balances.sol < MIN_SOL_FOR_FEES ? (
+        <p className="mt-2 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs leading-relaxed text-amber-200">
+          Your wallet has {balances.sol.toFixed(4)} SOL — every trade needs a little SOL for the
+          network fee, and this wallet only holds play mUSDC. Get free devnet SOL for this
+          wallet, or switch to a pre-funded demo wallet (Trader A, B or C).
+        </p>
+      ) : null}
 
       {quoteError ? (
         <p className="mt-3 rounded-md border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-sm text-amber-200">
           {quoteError}
         </p>
       ) : quote ? (
-        <dl className="mt-4 space-y-1.5 rounded-lg border border-slate-500/20 bg-[#0A1128] px-3 py-3 text-sm">
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-400">You receive (est.)</dt>
-            <dd className="tabular font-semibold text-slate-100">
-              {formatMusdc(quote.outMicro)} {side.toUpperCase()}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-400">PREDICT fee (2% on the USDC leg)</dt>
-            <dd className="tabular text-slate-200">{formatMusdc(quote.feeMicro)}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-400">Avg. price</dt>
-            <dd className="tabular text-slate-200">{formatPrice(quote.avgPrice)}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-400">Slippage tolerance</dt>
-            <dd className="tabular text-slate-200">1% (min. out {formatMusdc(quote.minOutMicro)})</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-slate-400">Quote age</dt>
-            <dd className="tabular text-slate-200">
-              {Math.max(0, Math.floor(Date.now() / 1000) - quote.quotedAtSecs)}s — re-quoted
-              fresh before signing
-            </dd>
-          </div>
-        </dl>
+        <>
+          <dl className="mt-4 space-y-1.5 rounded-lg border border-slate-500/20 bg-[#0A1128] px-3 py-3 text-sm">
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-400">You receive (est.)</dt>
+              <dd className="tabular font-semibold text-slate-100">
+                {formatMusdc(quote.outMicro)} {side.toUpperCase()}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-400">PREDICT fee (2% on the USDC leg)</dt>
+              <dd className="tabular text-slate-200">{formatMusdc(quote.feeMicro)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-400">Avg. price</dt>
+              <dd className="tabular text-slate-200">{formatPrice(quote.avgPrice)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-400">Slippage tolerance</dt>
+              <dd className="tabular text-slate-200">1% (min. out {formatMusdc(quote.minOutMicro)})</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-slate-400">Quote age</dt>
+              <dd className="tabular text-slate-200">
+                {Math.max(0, Math.floor(Date.now() / 1000) - quote.quotedAtSecs)}s — re-quoted
+                fresh before signing
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-2 text-xs leading-relaxed text-slate-500">
+            The 2% fee goes to the market — half to the protocol, half to the market creator.
+            Slippage is the most the price can move against you before the trade stops.
+          </p>
+        </>
       ) : null}
 
       {insufficient && amountHuman > 0 ? (

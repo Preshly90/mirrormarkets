@@ -108,7 +108,12 @@ export interface SwapQuote {
   out: number;
   /** Fee charged on the USDC leg, raw units. */
   fee: number;
-  /** out / amountIn. */
+  /**
+   * Price per token, in mUSDC (mUSDC leg ÷ token leg). For a buy this is
+   * amountIn / out; for a sell it is out / amountIn. Displayed as a percent
+   * (0.515 → "51.5%"). Was `out / amountIn` (tokens per mUSDC), which
+   * displayed an inverted price (a 50 mUSDC → 97.17 NO quote read "194.3%").
+   */
   avgPrice: number;
 }
 
@@ -130,7 +135,11 @@ export function quoteSwap(
   const gross = Math.max(Math.floor(curveOut(s, direction, amountIn - feeIn)), 0);
   const feeOut = usdcOut ? Math.floor((gross * FEE_BPS) / 10_000) : 0;
   const out = gross - feeOut;
-  return { out, fee: feeIn + feeOut, avgPrice: amountIn > 0 ? out / amountIn : 0 };
+  // Price per token in mUSDC: mUSDC leg ÷ token leg. Buys pay amountIn mUSDC
+  // for `out` tokens; sells receive `out` mUSDC for amountIn tokens.
+  const avgPrice =
+    amountIn > 0 && out > 0 ? (usdcOut ? out / amountIn : amountIn / out) : 0;
+  return { out, fee: feeIn + feeOut, avgPrice };
 }
 
 /** `minOutput` for a swap with `slippageBps` tolerance (default 1%). */

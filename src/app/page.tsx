@@ -76,7 +76,8 @@ export default function Home() {
             </p>
             <p className="mt-1 text-xs text-slate-400">
               Test tokens with no monetary value. The faucet tops this wallet up with
-              1,000 mUSDC + devnet SOL when it runs low.
+              1,000 mUSDC when it runs low. It does not add SOL — every trade still needs
+              a little SOL for the network fee.
             </p>
             <Link href="/discover" className="mt-2 inline-block font-semibold text-green-300 hover:text-green-200">
               Start trading →

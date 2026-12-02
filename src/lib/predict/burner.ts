@@ -3,7 +3,8 @@
  * wallet extension and no devnet setup.
  *
  * On first load, a keypair is created in the browser (localStorage) and funded
- * by the pm-AMM faucet (1,000 mUSDC + a little devnet SOL for fees). The
+ * by the pm-AMM faucet (1,000 mUSDC — the faucet does NOT add SOL for fees,
+ * so a fresh burner cannot trade until it holds devnet SOL). The
  * returned client signs with it directly — no popups.
  *
  * DEVNET ONLY: the secret key lives in localStorage. Never use this pattern
@@ -93,9 +94,10 @@ export type FundResult =
   | { funded: false; reason: string; retryAfterSecs?: number };
 
 /**
- * Ask the faucet for mUSDC (+ devnet SOL for fees) as a "player" wallet.
- * Never throws: a refusal (e.g. 1 claim per wallet per hour) comes back as
- * `{ funded: false, reason }` so the UI can show it.
+ * Ask the faucet for mUSDC as a "player" wallet. Note: the faucet does NOT
+ * add SOL — a wallet with 0 SOL cannot pay transaction fees even when funded
+ * with mUSDC. Never throws: a refusal (e.g. 1 claim per wallet per hour)
+ * comes back as `{ funded: false, reason }` so the UI can show it.
  */
 export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
   try {

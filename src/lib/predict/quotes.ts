@@ -23,7 +23,7 @@ export interface TradeQuote {
   outMicro: MicroUsdc;
   /** PREDICT fee on the USDC leg (2%), raw micro-units. */
   feeMicro: MicroUsdc;
-  /** out / amountIn. */
+  /** Price per token, in mUSDC (mUSDC leg ÷ token leg). */
   avgPrice: number;
   /** Minimum output at the given slippage tolerance (default 1%). */
   minOutMicro: MicroUsdc;

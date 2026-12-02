@@ -58,6 +58,32 @@ describe("getTradeQuote (official quoteSwap/minOutput only)", () => {
     expect(q.feeMicro).toBe(40_000);
   });
 
+  it("avgPrice is the price per token (amountIn / out), not tokens per mUSDC", () => {
+    const q = getTradeQuote(market(), "usdcToYes", micro(1_000_000));
+    // Definition: mUSDC paid per token received.
+    expect(q.avgPrice).toBeCloseTo(q.amountInMicro / q.outMicro, 10);
+    // The old inverted semantics (out / amountIn) would have been ~413 here —
+    // displayed as "41,370%" — instead of a price.
+    expect(q.avgPrice).toBeLessThan(1);
+    expect(q.outMicro / q.amountInMicro).toBeGreaterThan(400);
+    // priceBps stored for trades derives from the corrected price.
+    expect(Math.round(q.avgPrice * 10_000)).toBe(
+      Math.round((q.amountInMicro / q.outMicro) * 10_000),
+    );
+  });
+
+  it("avgPrice is near the 50% market price on a curve-consistent market", () => {
+    // Reserves on the curve: x = y = L_eff · base(0) ≈ 0.3989 · L_eff, with
+    // lZero 10M and 3600s left (L_eff = 600M). A 50 mUSDC NO buy then prices
+    // near 50% — the live case that used to display "Avg. price 194.3%"
+    // for a 50 mUSDC → 97.17 NO quote now reads ~51–55%.
+    const onCurve = market({ reserveYes: i80(239_340_000), reserveNo: i80(239_340_000) });
+    const q = getTradeQuote(onCurve, "usdcToNo", micro(50_000_000));
+    expect(q.avgPrice).toBeGreaterThan(0.5);
+    expect(q.avgPrice).toBeLessThan(0.6);
+    expect(q.outMicro).toBeGreaterThan(0);
+  });
+
   it("throws for a resolved market", () => {
     expect(() => getTradeQuote(market({ resolved: true, winningSide: 1 }), "usdcToYes", micro(1_000_000))).toThrow(
       /resolved or expired/,

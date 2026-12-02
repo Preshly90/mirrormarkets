@@ -1,7 +1,8 @@
 /**
  * Demo wallet identities (canonical spec: THREE demo wallets).
  * Each is a Devnet burner wallet stored in localStorage under its own key,
- * funded via the PREDICT faucet (1,000 mUSDC + devnet SOL). Switching wallets
+ * funded via the PREDICT faucet (1,000 mUSDC; the faucet does not add SOL
+ * for fees). Switching wallets
  * only changes the active signer — it never moves funds and never signs for
  * another wallet.
  */
