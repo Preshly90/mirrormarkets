@@ -24,6 +24,7 @@ export const metadata: Metadata = {
 
 const NAV = [
   { href: "/discover", label: "Discover" },
+  { href: "/create-oracle", label: "Create oracle" },
   { href: "/traders", label: "Traders" },
   { href: "/copy", label: "Copy" },
   { href: "/portfolio", label: "Portfolio" },

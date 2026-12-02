@@ -1,0 +1,458 @@
+# MirrorMarkets — Oracle-Based Market Settlement: Architecture & Compatibility Report
+
+**Date:** 2026-12-02 (research conducted ~03:30–03:45 WAT)
+**Scope:** Can Pyth Network oracle settlement replace creator-controlled resolution for MirrorMarkets' PREDICT pm-AMM markets, and if so, by extension or by fork?
+**Status:** Research only. No code was changed, nothing was deployed, no wallet signed anything.
+**Caveat:** The MirrorMarkets repo is under active modification by a parallel QA-fix batch while this report was written; file contents cited here are as read on 2026-12-02 ~03:30–03:45 WAT. Re-verify line references before building.
+
+---
+
+## 1. Verdict
+
+**No fork. No override of the deployed program. Build a new, small Anchor program — an oracle-settlement wrapper — that *becomes* the market authority for every oracle market it creates, and settles those markets by CPI into the deployed pm-AMM program's `resolve_market`.**
+
+- An external program **cannot** override the deployed pm-AMM program's resolution authority for an existing market. `resolve_market` enforces `market.authority == signer.key()` on-chain (§2.1), there is no instruction that transfers authority (§2.2), and the deployed program's upgrade authority is a single key MirrorMarkets does not control (§2.3).
+- A fork is therefore **not sufficient either**: a forked program cannot touch the existing market accounts (they are owned by the deployed program ID) and cannot move existing YES/NO token balances (those mints are owned by the deployed program's market PDAs). A fork only serves *new* markets — and for new markets the wrapper achieves the same result without abandoning the deployed program, its shared devnet market index, or the PREDICT bounty eligibility story (§3).
+- The wrapper path works because of one fact about `initialize_market`: the market `authority` is simply whichever signer creates the market. A program PDA can be that signer via CPI (`invoke_signed`). So the wrapper creates pm-AMM markets **with its own PDA as authority**, stores the immutable oracle rules in its own config account, and later settles by CPI-ing `resolve_market` with the PDA as signer — after verifying the Pyth price itself. The deployed pm-AMM program is never modified, and all trading, AMM math, collateral accounting, `claim_winnings` and `redeem_pair` keep running through it unchanged.
+- **Existing markets stay creator-resolved.** The 9 demo markets (authority = builder wallet) and every other market on devnet keep working exactly as today. Oracle settlement applies only to markets created through the wrapper. That is a hard boundary, not a migration gap to be papered over: there is no on-chain migration for existing markets or positions.
+
+The rest of this report proves the verdict, then designs the wrapper.
+
+---
+
+## 2. Evidence: what the deployed pm-AMM program actually allows
+
+Program ID `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`, Anchor 1.0.1 / Solana 3.0.14, IDL v0.1.0 shipped in `@pm-amm/sdk@0.2.0` (`node_modules/@pm-amm/sdk/src/idl/pm_amm.json`). Sources: the published IDL, the published Rust source at `github.com/sparkfun-labs/pm-amm` (commit `d5b407b`), and live devnet RPC reads.
+
+### 2.1 `resolve_market` — authority is the creator key, checked on-chain
+
+From `anchor/programs/pm_amm/src/instructions/resolve_market.rs` (verbatim, abridged only for the handler body):
+
+```rust
+#[derive(Accounts)]
+pub struct ResolveMarket<'info> {
+    pub signer: Signer<'info>,
+    #[account(
+        mut,
+        constraint = market.authority == signer.key() @ PmAmmError::Unauthorized,
+    )]
+    pub market: Box<Account<'info, Market>>,
+}
+
+pub fn handler(ctx: Context<ResolveMarket>, winning_side: Side) -> Result<()> {
+    require!(!market.resolved, PmAmmError::MarketAlreadyResolved);   // 6000
+    require!(now >= market.end_ts, PmAmmError::MarketNotExpired);    // 6003
+    require!(!market.is_attached_to_group(), PmAmmError::LegMustCascadeResolve); // 6026
+    accrual::accrue_first(market, now)?;
+    market.resolved = true;
+    market.set_winning_side(winning_side);
+    Ok(())
+}
+```
+
+Consequences:
+
+- The **only** signer that can resolve a market is the key stored in `market.authority`, which is set once at creation to the creator. There is no oracle account, no CPI hook, no delegate, and no second path in this instruction.
+- The instruction also performs final accrual and rejects group-attached legs (those must cascade via `resolve_group_leg`).
+- The upstream README states the limitation plainly: **"Oracle: admin-only resolution (no oracle integration). For mainnet, replace with Pyth/Switchboard or a multisig with appeal timelock."** Oracle integration is on their roadmap, not in the deployed program.
+
+### 2.2 No authority transfer, no oracle instruction, no external winning-side setter
+
+Full instruction inventory from the IDL (35 instructions): `accrue`, `attach_leg_to_group`, `bet_commit`, `cancel_group_market`, `claim_bet`, `claim_committer`, `claim_committer_group`, `claim_lp_residuals`, `claim_winnings`, `deposit_liquidity`, `initialize_bet_vault`, `initialize_group_market`, `initialize_market`, `initialize_vault`, `initialize_vault_group`, `launch_bet_vault`, `launch_vault_group_leg`, `launch_vault_group_market`, `launch_vault_market`, `redeem_pair`, `refund_bet`, `refund_commit`, `refund_commit_group`, `resolve_bet_vault`, `resolve_group`, `resolve_group_leg`, `resolve_market`, `settle_bet_vault`, `suggest_l_zero`, `swap`, `vault_commit`, `vault_commit_group`, `void_bet_vault`, `withdraw_liquidity`.
+
+- **No `set_authority` / `transfer_authority` / `update_market` instruction exists.** Once a market is created, its `authority` can never change.
+- The only other resolution paths are equally creator-controlled: `resolve_group` (group authority only), `resolve_bet_vault` (a `resolver` key fixed at vault creation), and `resolve_group_leg`, which is permissionless but only **cascades** the winning leg of an already-resolved group — it cannot originate an outcome.
+- `claim_winnings` (handler verified in source) requires `market.resolved`, burns **all** of the caller's YES+NO tokens, and pays 1 mUSDC per winning token (`_amount` argument is ignored). It reads the outcome via `market.get_winning_side()`. **Any settlement that sets `resolved=true` + `winning_side` through `resolve_market` makes positions redeemable with zero changes to the payout path.** This is why the wrapper works: it only needs to drive the existing `resolve_market`.
+- `redeem_pair` needs no resolution at all (burn 1 YES + 1 NO → 1 mUSDC). It is the only exit for a market that can never be resolved — relevant to the refund discussion in §6.
+
+### 2.3 The deployed program can only be upgraded by its team
+
+Verified live against devnet RPC on 2026-12-02:
+
+| Fact | Value |
+|---|---|
+| Program account | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`, owner `BPFLoaderUpgradeab1e11111111111111111111111`, executable |
+| Program data account | `4wBVEijk6s6F9NuYmTRxbMWPfAaFXRsNq54haAf88piF` (1,532,629 bytes) |
+| Last deployed slot | 511,269,300 |
+| Upgrade authority | `ETGKSFc7KMu32foPegEGiqFiDX3B2bPXhiFhvm8K7R6Y` (single key, not controlled by MirrorMarkets) |
+
+The upstream README adds: **"Single-key upgrade authority: not mainnet-grade. Move to a Squads multisig before any production deployment."** An upstream upgrade that adds oracle resolution is therefore possible *only* if the pm-AMM team writes it and signs the upgrade. MirrorMarkets cannot do it unilaterally.
+
+### 2.4 Market account layout — nothing oracle-shaped exists
+
+`Market` (PDA seeds `["market", market_id:u64 LE]`, 443 bytes total, 14 bytes of padding left):
+
+`authority (32) | market_id (8) | collateral_mint (32) | yes_mint (32) | no_mint (32) | vault (32) | start_ts (8) | end_ts (8) | l_zero (16) | reserve_yes/no (16+16) | last_accrual_ts (8) | cum_yes/no_per_share (16+16) | total_yes/no_distributed (8+8) | total_lp_shares (16) | resolved (1) | winning_side (1) | bump (1) | name (64) | initial_price_bps (2) | group (32) | unclaimed_excess_yes/no (16) | padding (14)`
+
+- `winning_side`: `0` = unresolved, `1` = YES, `2` = NO (`get_winning_side` / `set_winning_side` in `state.rs`).
+- There is **no oracle field, no resolver field, no settlement-config field** on `Market`. (Only `BetVault` has a `resolver` field, and it is also fixed at creation.) Any oracle configuration must live in a **separate account owned by the new program** (§4.2).
+- The 14 bytes of padding are not usable by an external program — only the owning program can write the account, and its layout is fixed by its IDL.
+
+### 2.5 How the app uses the program today (what must keep working)
+
+- `src/lib/predict/client.ts`: `PmAmmClient.readOnly(connection, PROGRAM_ID, MUSDC_MINT)` / `fromProvider(...)` — the client overrides the bundled IDL address with the app's `PROGRAM_ID` constant, so pointing at a different program would be a one-constant change (not a reason to fork; see §3).
+- Trading: `client.send.swap`, `depositLiquidity`, `withdrawLiquidity`, `redeemPair`, `claimWinnings` — all authority-independent (the caller is the trader/LP).
+- Resolution today: **only** `scripts/resolve-and-claim.ts` calls `send.resolveMarket` (builder wallet = market creator). The frontend never calls resolve.
+- Recording: `/api/trades/record` and `/api/claims/record` verify transactions on-chain via `src/lib/predict/verify.ts`, which now decodes instructions with the official IDL coder and checks token-balance deltas (the QA-fix batch already upgraded this from the old program-ID-only check — reuse this pattern for settlement verification, §4.5). `/api/stats/recompute` re-reads market accounts on-chain (`fetchMarkets`) and derives `winningSide` from the chain, never trusting Supabase for outcomes. Accuracy is one prediction per market (`buildLedger` in `src/lib/analytics/metrics.ts`).
+- Supabase `markets` table (`supabase/migrations/0002_markets_trades.sql`): `market_id, market_pda, name, authority, category, end_ts, resolved, winning_side`. It is an index. The chain is the source of truth for `resolved`/`winning_side` today, and must remain so for settlement data (§7).
+
+---
+
+## 3. The three paths, compared
+
+| | A. PDA-authority wrapper (recommended) | B. Fork pm-AMM | C. Upstream upgrade by pm-AMM team |
+|---|---|---|---|
+| New program? | Yes — small settlement program, new ID | Yes — full pm-AMM clone, new ID | No — same program ID, new code |
+| Deployed pm-AMM touched? | No | No (abandoned for new markets) | Yes (team signs upgrade) |
+| Oracle settlement for **new** markets | Yes, via CPI `resolve_market` with PDA signer | Yes, natively | Yes, natively |
+| Oracle settlement for **existing** markets | **No** — authority is already a creator key, no transfer exists | **No** — existing market accounts are owned by the old program ID; the fork cannot write them | **Yes** — the only path that could ever settle existing markets (a new permissionless `settle` instruction in the upgraded program) |
+| Existing positions / collateral | Untouched; trading, claims, redemption all keep working through the deployed program | **Stranded on the old program.** YES/NO token mints are owned by the old market PDAs; a fork creates new mints. Existing balances cannot move. Holders can only `redeem_pair` on the old program or hope the creator resolves | Untouched |
+| Trading engine | The deployed pm-AMM program (unchanged) | An unaudited copy maintained by us | The deployed program |
+| Devnet market index | Shared with all other pm-AMM apps (2,576 markets) | Split — our markets live under a different program ID; the app's `listMarkets`/`sync` must be re-pointed and the shared index is lost | Shared |
+| PREDICT bounty eligibility | **Strongest case:** pm-AMM remains the core execution engine; the wrapper only supplies the resolution authority the program's own design assigns to the market creator | **Weakest case:** the execution engine is no longer the official pm-AMM; judges may treat the project as no longer "built on PREDICT pm-AMM". Must ask the PREDICT team — do not assume | Strongest case (if it happens) |
+| Effort / risk | One focused program (~3 instructions) + SDK/frontend wiring; no AMM math to re-audit | Full program fork: rebuild, re-test all 35 instructions, redeploy, re-verify every SDK call, maintain a divergent codebase | Zero code for us; entirely dependent on the team's roadmap and timeline |
+| Who controls upgrade authority | Us (new program; rotate to multisig before mainnet) | Us | The pm-AMM team (single key today) |
+
+**Why not the fork:** it buys nothing the wrapper does not already provide for new markets, and it costs the deployed program, the shared index, the existing positions' home, and the cleanest bounty story. The fork's only genuine advantage is that it *could* add a native void/refund instruction for single markets (§6.3) — the wrapper cannot, because the deployed program has none. That advantage does not outweigh the migration losses for a devnet hackathon project.
+
+**Recommended sequencing:** build Path A now; ask the pm-AMM team about Path C in parallel (it is the only route to oracle-settling the existing demo markets, and the team already lists oracle integration on its roadmap); treat Path B as a fallback only if the wrapper's CPI approach hits a problem that cannot be solved (none is known — see §4.1).
+
+---
+
+## 4. Path A design — the oracle-settlement wrapper
+
+New Anchor program (working name `mirrormarkets_settlement`; new program ID generated at deploy; Anchor 1.0.1 / Solana 3.0.14 to match the pm-AMM toolchain, and `pyth-solana-receiver-sdk` pinned to an `anchor-lang` version compatible with it — the Pyth docs warn of `E0277` discriminator errors on version mismatch).
+
+### 4.1 Why the CPI approach works (and its limits)
+
+- `initialize_market` accounts: `authority: Signer` (also `payer = authority` for the market, mints, vault and metadata rent). A PDA **can** be both signer and payer in a CPI: the wrapper passes its PDA with `invoke_signed` and funds it first (a SOL transfer from the market creator to the PDA inside the same `create_oracle_market` instruction). The market is then created with `authority = <wrapper PDA>`.
+- `resolve_market` accounts: `signer: Signer`, `market`. The wrapper's `settle` instruction passes its PDA as `signer` via `invoke_signed` with the PDA seeds. The pm-AMM program's check `market.authority == signer.key()` passes because `market.authority` *is* that PDA.
+- Swap compatibility: `swap` requires `creator_usdc.owner == market.authority` when the creator fee account is present. The SDK derives it as `getAssociatedTokenAddress(collateralMint, authority, allowOwnerOffCurve=true)` (`dist/index.js:264`), so a PDA authority works transparently — the creator's 50% fee share accrues to the PDA's ATA. The wrapper needs a restricted `claim_creator_fees` instruction to sweep that ATA (treasury handling, §4.4). Note: when the swapper *is* the authority, `creator_usdc` may be omitted; with a PDA authority no user is the authority, so callers must always pass it — the SDK already does this whenever `signer != authority`.
+- `claim_winnings`, `redeem_pair`, `deposit/withdraw_liquidity`, `accrue` are all authority-independent and work unchanged.
+- **Limit:** only markets created through the wrapper get a PDA authority. Any market created directly through the pm-AMM SDK keeps a human authority and stays creator-resolved. The frontend must route oracle-market creation through the wrapper, and the indexer must be able to tell the two kinds apart (the `authority` field on the market account *is* the discriminator: PDA authority ⇒ oracle market).
+
+### 4.2 Accounts
+
+- `OracleMarketConfig` PDA — seeds `["oracle_config", market_pda]`, owned by the wrapper. One per oracle market. Created once by `create_oracle_market`; **there is no update instruction** (§4.3).
+- `MarketAuthority` PDA — seeds `["market_authority", market_id]` (or a single global PDA; per-market is cleaner for CPI signing and fee attribution). This PDA is the pm-AMM `market.authority`.
+- `SettlementPause` global config PDA — `paused: bool`, `pause_authority: Pubkey` (§6.4).
+- Existing pm-AMM accounts are referenced, never owned: `Market`, YES/NO mints, vault, and the Pyth `PriceUpdateV2` account (passed in, never written by the wrapper).
+
+### 4.3 Oracle market configuration (immutable once trading begins)
+
+Stored in `OracleMarketConfig` at creation, together with the pm-AMM `market_id` and the market PDA. Every field below is required by the brief; immutability is enforced **program-side** (no update instruction exists — the config can only be written once, by `create_oracle_market`), not by UI convention.
+
+| Field | Type | Immutable? | Notes |
+|---|---|---|---|
+| `market_id` / `market_pda` | u64 / Pubkey | Yes | Links config to the pm-AMM market. |
+| `pyth_feed_id` | [u8; 32] | Yes | Feed ID, e.g. BTC/USD `e62df6c8…` (§5). |
+| `oracle_program_id` | Pubkey | Yes | Pyth receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`. Checked against the price account's owner on every settle. |
+| `asset_symbol` | string (≤16) | Yes | Display only; the feed ID is the authority. |
+| `operator` | enum Above / AtOrAbove / Below / AtOrBelow | Yes | `Above`: YES iff price > target. `AtOrAbove`: YES iff price >= target. Equality is therefore defined by the operator, never ambiguous. (Plain `==` is not offered: integer-price equality is a knife-edge; use a range or `AtOrAbove`.) |
+| `target_price` | i64 raw + i32 `target_expo` | Yes | Stored at a fixed scale (recommend USD with 6 decimals); the program normalises the Pyth price to the same scale before comparing. |
+| `expiry_ts` | i64 | Yes | Must equal the pm-AMM market's `end_ts` (checked at creation). |
+| `observation_policy` | enum AtExpiry / AtSettlement | Yes | `AtExpiry` (default): the observed price must have `publish_time` in `[end_ts, end_ts + observation_window_secs]`. `AtSettlement`: the price must be fresh at settle time (`now - publish_time <= max_staleness_secs`). |
+| `observation_window_secs` | u64 | Yes | Only for `AtExpiry`. Suggested default 3,600 (1h). |
+| `max_staleness_secs` | u64 | Yes | Only for `AtSettlement`. Suggested default 300. |
+| `max_conf_bps` | u16 | Yes | Max confidence-to-price ratio in bps (suggested default 200 = 2%). Check in u128: `conf * 10_000 <= price * max_conf_bps`. |
+| `settle_timeout_secs` | u64 | Yes | Seconds after `end_ts` after which the fallback path (§6.3) opens. Suggested default 604,800 (7 days). |
+| `status` | enum Pending / Settled / SettlementFailed | Mutable (program only) | Set once by `settle` / fallback. |
+| `final_price` / `final_expo` / `final_publish_time` | i64 / i32 / i64 | Set once by settle | The observed price that decided the market. |
+| `final_outcome` | enum Yes / No | Set once by settle | |
+| `settle_signature` / `settle_slot` | [u8;64] / u64 | Set once by settle | Off-chain audit trail; the on-chain event is the primary record. |
+| `fallback` | bool | Set once | `true` iff the market settled via the §6.3 fallback path. |
+
+Also stored at creation: `creator_wallet` (the human who funded/created the market — for fee attribution and UI; the pm-AMM `authority` will be the PDA, so attribution must not be read from the market account).
+
+### 4.4 Instructions (wrapper program)
+
+1. `create_oracle_market(...)` — signer: creator (funds the PDA + pays rent). Validates the config (feed ID non-zero, target > 0, operator valid, `expiry_ts` > now + 300s, `max_conf_bps` > 0, window/timeout sane), funds the authority PDA, CPIs `initialize_market` (PDA as authority/payer), initialises `OracleMarketConfig`, emits `OracleMarketCreated`. Fails if a config already exists for the market.
+2. `settle(market, price_update_account, ...)` — signer: anyone (the settler pays the tx fee; no authority check). The 10-step check sequence is §4.5. On success: CPI `resolve_market` (PDA signer) **and** write the settlement fields + emit `SettlementEvent` in the same instruction — atomic: if the CPI fails, nothing is recorded.
+3. `settle_timeout_fallback(...)` — signer: anyone; opens only after `end_ts + settle_timeout_secs` and only when no valid observation exists; see §6.3.
+4. `claim_creator_fees(market)` — signer: `creator_wallet` (or a treasury pubkey in config). Sweeps the PDA's creator-fee ATA to the creator. Restricted: only the recorded creator can call it.
+5. `set_paused(bool)` — signer: `pause_authority` only (§6.4). Blocks `create_oracle_market` and `settle`; never blocks pm-AMM-side claims/redemptions (those are separate instructions on the pm-AMM program and cannot be paused by the wrapper).
+
+### 4.5 Settlement instruction — the 10 steps
+
+Pseudocode for `settle` (checks in order; any failure aborts the whole transaction, nothing is recorded):
+
+```
+1. Expiry:            clock.now >= market.end_ts, else MarketNotExpired.
+                      (Also require market.resolved == false — step 2 — before doing any oracle work.)
+2. Already settled:   require !market.resolved && config.status == Pending,
+                      else MarketAlreadyResolved. (pm-AMM also enforces this in resolve_market.)
+3. Oracle owner + feed: price_account.owner == config.oracle_program_id (the Pyth
+                      receiver). Deserialize as PriceUpdateV2 with pyth-solana-receiver-sdk
+                      (never hand-roll offsets). require price_message.feed_id == config.pyth_feed_id,
+                      else WrongFeed — no silent substitution, ever.
+4. Price + exponent:  price > 0; expo in [-18, 0] (reject absurd exponents);
+                      normalise price to the config's fixed scale using expo.
+                      (Pyth crypto feeds are expo -8; the check is defence against a
+                      malformed or unexpected account, not against Pyth itself.)
+5. Publish time vs policy:
+                      AtExpiry:     end_ts <= publish_time <= end_ts + observation_window_secs.
+                      AtSettlement: now - publish_time <= max_staleness_secs.
+                      Publish times in the future (publish_time > now) are rejected.
+6. Staleness/confidence: conf * 10_000 <= price * max_conf_bps (u128 math),
+                      else ExcessiveUncertainty. (Also reject conf == 0? No —
+                      conf 0 is valid for Pyth; only the ratio is checked.)
+7. Outcome:           apply config.operator to (normalised price, target_price).
+                      Above:      YES iff price >  target.   AtOrAbove: YES iff price >= target.
+                      Below:      YES iff price <  target.   AtOrBelow: YES iff price <= target.
+8. Atomic update:     CPI resolve_market (PDA signer, winning_side = outcome).
+                      On success write config.status = Settled, final_price/expo/
+                      publish_time/outcome, settle_slot. Single instruction => atomic.
+9. Redeemability:     no extra step needed — pm-AMM claim_winnings pays 1 mUSDC per
+                      winning token once market.resolved is true. Verify in tests that a
+                      claim succeeds immediately after settle (§8, case 13).
+10. Event:            emit SettlementEvent { market, feed_id, price, expo, publish_time,
+                      outcome, settler, fallback: false }.
+```
+
+**Pull-model note (critical for devnet):** the settle transaction must first post a fresh price update. The settler (anyone — typically an off-chain keeper or the frontend) fetches the signed update from Hermes and includes the receiver program's `update_price_feeds` instruction in the **same transaction** before the wrapper's `settle` instruction, so the price account the wrapper reads is fresh and verified by the receiver program. Reading a stale push-oracle account without a fresh update is not acceptable for `AtSettlement` markets, and for `AtExpiry` markets the update posted must be one whose `publish_time` falls inside the observation window (Hermes retains historical updates; the keeper selects the right one — the program enforces the window, the keeper cannot fake it).
+
+---
+
+## 5. Pyth integration — verified facts
+
+All feed IDs and addresses below were verified against Pyth's official listings (multiple sources agree) **and** against live devnet account data on 2026-12-02. The on-chain checks are the authority: each feed account's embedded `feed_id` was compared byte-for-byte with the expected ID.
+
+### 5.1 Which Pyth to use (and which not to)
+
+- **Use the pull model (Pyth Core, current canonical):** prices live on Pythnet; the settler fetches a signed update from Hermes and posts it to the **Pyth Solana Receiver** program in the same transaction that consumes it. The receiver verifies the update and writes the `PriceUpdateV2` account.
+- **Do not build on the legacy push oracle program** (`FsJ3A3u2vn5cTVofAjvy6y5kwABJAqYWpe4975bi2epH` mainnet / `gSbePebfvPy7tRqimPoVecS2UsBvYv46ynrzWocc92s` devnet). It is the old model.
+- **Hermes now requires an API key** (since 2026-08-26): every `hermes.pyth.network` request needs `Authorization: Bearer $PYTH_API_KEY`. The key is an off-chain concern (keeper/frontend fetch only); no key is needed on-chain, and the receiver program is permissionless. **Action for the user:** obtain a Pyth API key (signup at the Pyth developer portal) and store it in the backend/keeper environment — never in the repo or the frontend bundle. The on-chain update fee is 0 (Pyth governance zeroed it, OP-PIP-128) — but always call the receiver's fee query rather than assuming.
+- Crates: `@pythnetwork/hermes-client` (TypeScript, off-chain fetch) and `pyth-solana-receiver-sdk` (Rust, on-chain `PriceUpdateV2::get_price_no_older_than`). Neither is a dependency of MirrorMarkets today.
+
+### 5.2 Program and feed addresses (Solana devnet — same receiver/feed addresses as mainnet)
+
+| Item | Value |
+|---|---|
+| Pyth Solana Receiver program | `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` |
+| Push Oracle program (PDA derivation base — §5.3) | `pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT` |
+| BTC/USD feed ID | `0xe62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43` |
+| BTC/USD feed account (devnet) | `4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo` |
+| ETH/USD feed ID | `0xff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace` |
+| ETH/USD feed account (devnet) | `42amVS4KgzR9rA28tkVYqVXjq9Qa8dcZQMbH5EYFX6XC` |
+| SOL/USD feed ID | `0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d` |
+| SOL/USD feed account (devnet) | `7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE` |
+| (reference) USDC/USD feed account | `Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX` |
+
+### 5.3 Feed account derivation (verified on-chain)
+
+Price feed accounts are PDAs derived as `find_program_address([shard:u16 LE, feed_id:32 bytes], PUSH_ORACLE_PROGRAM)`, shard `0` for the sponsored/popular feeds. Verified: the derivation reproduces the published SOL/USD address (`7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE`) and the USDC/USD address (`Dpw1EAVrSB1ibxiDQyTAW6Zip3J4Btk2x4SgApQCeFbX`) exactly. The accounts are **owned by the receiver program** (`rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`), which is what the settlement program checks — the derivation is a convenience for clients; the program verifies owner + embedded feed ID and does not need to re-derive.
+
+### 5.4 `PriceUpdateV2` account layout (verified by parsing live devnet accounts)
+
+134 bytes. Anchor discriminator `22f123639d7ef4cd` (= `sha256("account:PriceUpdateV2")[..8]`, matches the SDK constant `[34, 241, 35, 99, 157, 126, 244, 205]`). Confirmed field offsets (verified against four live accounts — BTC, ETH, SOL, USDC):
+
+| Offset | Field | Type | Verified value (example, USDC/USD) |
+|---|---|---|---|
+| 0–7 | discriminator | [u8;8] | `22f123639d7ef4cd` |
+| 41–72 | `feed_id` | [u8;32] | exactly the expected feed ID for every account checked |
+| 73–80 | `price` | i64 | 99,982,350 (USDC ⇒ $0.99982350 at expo −8) |
+| 81–88 | `conf` | u64 | — |
+| 89–92 | `exponent` | i32 | −8 |
+| 93–100 | `publish_time` | i64 | Unix seconds |
+| 101+ | `prev_price` / `prev_conf` / `prev_publish_time`, trailing `posted_slot` | — | — |
+
+**Do not hand-roll these offsets in the program.** Use `pyth_solana_receiver_sdk::price_update::PriceUpdateV2` and its `get_price_no_older_than(clock, max_age, feed_id)` method, which performs the owner/feed/age checks in one call. (The 32-byte prefix before `feed_id` is part of the SDK's account framing; treat the account as opaque outside the SDK type.)
+
+### 5.5 Devnet liveness warning — read this before promising BTC/ETH settlement
+
+Live devnet reads on 2026-12-02 (~03:40 WAT):
+
+| Feed | Price at check | Confidence / price | `publish_time` | Age at check |
+|---|---|---|---|---|
+| SOL/USD | $72.31 | 0.05% | 2026-12-02 02:25:35 UTC | **25 s — fresh** |
+| BTC/USD | $61,601.11 | 0.09% | 2026-11-27 08:00:36 UTC | **4.8 days — stale** |
+| ETH/USD | $1,820.36 | 0.08% | 2026-11-17 12:55:55 UTC | **14.6 days — stale** |
+
+The shard-0 push crank keeps SOL/USD fresh on devnet but has not updated BTC/USD or ETH/USD for days/weeks. Consequences:
+
+- A settlement design that reads the push accounts directly **can never settle BTC/ETH markets on devnet** — the program must (and will) reject those prices as stale. This is the design working as intended, not a bug.
+- The pull path is therefore **mandatory, not optional**: the settler must post a fresh Hermes update in the settle transaction. For `AtExpiry` markets the posted update must be one published inside the observation window — Hermes retains historical updates, so the keeper must select by `publish_time`, and the program enforces the window.
+- The demo should lead with SOL/USD (fresh push account + pull updates) and treat BTC/ETH as pull-only. Any demo that claims BTC settlement from the push account alone is misrepresenting the data.
+
+---
+
+## 6. Failure handling
+
+- **Invalid oracle data:** wrong owner, wrong feed ID, non-positive price, out-of-range exponent, or a publish time in the future ⇒ the settle transaction fails with a specific error; nothing is recorded; the market stays `Pending` and anyone may retry with a valid update.
+- **Stale prices:** enforced by §4.5 step 5 (observation window / max staleness). A stale update cannot settle a market, even if it is genuine Pyth data.
+- **No silent feed substitution:** the feed ID is in the immutable config and is compared against the price account's embedded feed ID on every settle. There is no code path that reads a different feed.
+- **Excessive uncertainty:** `conf/price > max_conf_bps` ⇒ reject. Suggested default 2%; the config value is immutable per market.
+- **Oracle outage / no observation obtainable:** the market stays `Pending` while the observation window is open to retries. If `end_ts + settle_timeout_secs` passes with no valid observation, the fallback path (§6.3) opens.
+- **No admin outcome changes:** there is no instruction that writes `final_outcome` except `settle` (which derives it from the verified price) and the fallback (§6.3, which derives it from a documented rule, not a choice). The pause authority cannot change an outcome. A settled market can never be re-settled: `market.resolved` is enforced by pm-AMM itself, and `config.status` is checked first.
+- **Pause:** §6.4.
+
+### 6.1 The refund problem, stated honestly
+
+**A true on-chain refund of a plain pm-AMM market is impossible without a fork.** The deployed program has no void/refund instruction for single binary markets (`void_bet_vault` is bet-vault-only; `cancel_group_market` is group-only). Collateral sits in the pm-AMM vault, and only `claim_winnings` (requires resolution) or `redeem_pair` (requires a YES+NO pair) can release it. The wrapper cannot invent a refund the AMM does not offer.
+
+### 6.2 What the timeout path can actually do
+
+The wrapper's `settle_timeout_fallback` (permissionless, opens only after `end_ts + settle_timeout_secs`):
+
+1. Reads the **push-oracle** feed account (which persists on-chain even when Hermes is unreachable) and takes the most recent `publish_time <= end_ts` (the last pre-expiry observation). If the push account has no pre-expiry price at all, the fallback aborts and the market stays `Pending` — there is no price to fall back to.
+2. Applies the same confidence/exponent checks and the same operator to that price.
+3. Settles via the same CPI `resolve_market` and records `fallback: true` in the config and the event, so a fallback settlement is always distinguishable from a normal one.
+
+This is a deterministic rule fixed in immutable config, not an administrator's choice. It is the best available approximation of "the price at expiry" when the pull path is unavailable for the whole timeout period.
+
+### 6.3 What holders can always do, even with no settlement at all
+
+`redeem_pair` works on any market, resolved or not: any holder with equal YES+NO amounts recovers 1 mUSDC per pair. A single-sided holder can complete pairs by trading (buying the other side) — at a cost, but never zero. The frontend must explain this exit honestly wherever an oracle market shows as `Pending` past expiry. This is the real safety net; the fallback in §6.2 is the orderly path, not the only path.
+
+### 6.4 Pause mechanism
+
+- `SettlementPause` PDA: `paused: bool`, `pause_authority: Pubkey`.
+- `set_paused` is callable **only** by `pause_authority`. On devnet the initial value is the deployer key; the deployment instructions must require rotating it to a multisig (Squads) before any mainnet use, and the rotation itself must be a restricted instruction (current authority only).
+- While paused: `create_oracle_market` and `settle` / `settle_timeout_fallback` fail. `claim_creator_fees` and all pm-AMM-side instructions (`claim_winnings`, `redeem_pair`, swaps) are **not** pausable by the wrapper and keep working — a pause must never trap user funds.
+- Pause is for exceptional security incidents (e.g., a Pyth feed compromise or a bug in the wrapper). It cannot change any outcome, settled or pending.
+
+---
+
+## 7. Database migration sketch (Supabase — index/display only)
+
+Supabase never decides an outcome. The app re-reads the on-chain config + market accounts for anything settlement-related; Supabase only caches what the chain already says, and a mismatch is surfaced as "verifying on-chain", never silently resolved in favour of the DB.
+
+New table `oracle_markets` (one row per oracle market; `market_id` references `markets(market_id)`):
+
+```sql
+create table public.oracle_markets (
+  market_id bigint primary key references public.markets(market_id) on delete cascade,
+  market_pda text not null unique,
+  pyth_feed_id text not null,            -- 0x-prefixed 32-byte hex
+  oracle_program_id text not null,      -- Pyth receiver program
+  asset_symbol text not null,
+  operator text not null check (operator in ('above','at_or_above','below','at_or_below')),
+  target_price_6dp bigint not null,     -- USD with 6 decimals
+  expiry_ts timestamptz not null,
+  observation_policy text not null check (observation_policy in ('at_expiry','at_settlement')),
+  observation_window_secs integer not null,
+  max_staleness_secs integer not null,
+  max_conf_bps integer not null,
+  settle_timeout_secs integer not null,
+  status text not null default 'pending' check (status in ('pending','settled','settlement_failed')),
+  observed_price_raw bigint,
+  observed_expo integer,
+  observed_at timestamptz,
+  outcome text check (outcome in ('yes','no')),
+  fallback boolean not null default false,
+  settle_signature text,
+  settle_slot bigint,
+  creator_wallet text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.oracle_markets enable row level security;
+create policy "oracle_markets read" on public.oracle_markets for select using (true);
+-- Writes: service-role only (sync route), mirroring the markets table.
+```
+
+Plus an append-only `settlement_events` table (market_id, settle_signature, settle_slot, observed price/expo/time, outcome, fallback, settler) fed by the sync route from on-chain events — the audit trail the UI links to. No changes to the existing `markets`/`trades`/`positions`/`user_stats` tables are needed; the `markets.authority` column will hold the wrapper PDA for oracle markets (the discriminator between oracle and creator-resolved markets), and `markets.resolved`/`winning_side` continue to be synced from the chain.
+
+Sync: extend `POST /api/markets/sync` (or a new `POST /api/markets/sync-oracle`) to fetch `OracleMarketConfig` accounts for wrapper-created markets and upsert `oracle_markets` + `settlement_events` from chain state. Never accept settlement data from a client request — only from a chain read or a verified settle transaction signature.
+
+---
+
+## 8. Frontend changes
+
+Market creation (new flow, alongside the existing creator-resolved flow — do not remove it):
+
+- Oracle market form: asset selector (BTC/ETH/SOL — feeds from §5.2), operator + target price, expiry, observation policy + window/staleness, max confidence, settle timeout. Show the computed config summary before signing, with the immutability warning ("these rules cannot change once trading begins").
+- Creation goes through the wrapper's `create_oracle_market` (CPI `initialize_market`), not the SDK's direct `createMarket`.
+
+Market detail page (oracle markets only):
+
+- Oracle provider + feed info: "Settled by Pyth Network" + feed ID (shortened, link to the Pyth feed page) + receiver program.
+- Target price and expiry (from the immutable config).
+- Oracle observation panel: observed price, publish timestamp, confidence interval (and conf/price %), exponent — shown once settled; before settlement, the live Pyth price (Hermes, display-only, labelled as such).
+- Settlement status pill: `Pending settlement` / `Settled` / `Refund-pending` (timeout reached, fallback available) / `Settlement failed` (fallback exhausted — redeem_pair exit shown).
+- Winning outcome + settlement transaction link (Solscan devnet, from `settle_signature`).
+- "How this market is resolved" explainer: the operator rule in plain language, the observation window, the staleness/confidence limits, the fallback rule, and the statement that no one — not the creator, not the team — can change the outcome after creation. Link to the settlement program ID and the config account.
+
+Discovery / lists:
+
+- Oracle markets carry an oracle badge; creator-resolved markets carry the existing "creator resolves" label. Never present a creator-resolved market as oracle-settled.
+- Leaderboard/trader stats: unchanged — they read `winning_side` from the chain, which the wrapper sets through the same `resolve_market`.
+
+---
+
+## 9. Test plan (mapped to the brief's 14 cases)
+
+Anchor tests on localnet (validator with the pm-AMM program + wrapper deployed; Pyth accounts fabricated as PriceUpdateV2 accounts owned by the receiver program ID — creatable via `SystemProgram.create_account` with an arbitrary owner in tests — with the exact 134-byte layout from §5.4). Integration tests on devnet against the real receiver program and Hermes pull updates.
+
+| # | Case (brief) | Test | Expected |
+|---|---|---|---|
+| 1 | Correct YES outcome | `AtExpiry` market, target below the observed price, operator `Above` | Settles YES; `market.resolved=true`, `winning_side=1`; event carries price/time/outcome |
+| 2 | Correct NO outcome | Same, target above the observed price | Settles NO; `winning_side=2` |
+| 3 | Price exactly equal to threshold | `Above` with price == target; `AtOrAbove` with price == target | `Above` ⇒ NO; `AtOrAbove` ⇒ YES (operator semantics, §4.3) |
+| 4 | Incorrect feed ID | Price account for ETH passed to a BTC market | Rejected (feed mismatch); market stays `Pending` |
+| 5 | Incorrect oracle account owner | Price account owned by another program | Rejected (owner check) |
+| 6 | Stale price | `publish_time` outside the observation window / older than max staleness | Rejected; market stays `Pending` |
+| 7 | Excessive confidence interval | `conf/price` above `max_conf_bps` | Rejected |
+| 8 | Invalid price exponent | `expo` outside [-18, 0], or price <= 0 | Rejected |
+| 9 | Settlement before expiry | `settle` called with `now < end_ts` | Rejected (`MarketNotExpired`) |
+| 10 | Duplicate settlement | `settle` twice on the same market | Second call rejected (`MarketAlreadyResolved`); single `SettlementEvent` |
+| 11 | Unauthorized settlement override | Attacker tries to change `final_outcome` / re-settle / call `set_paused` / `claim_creator_fees` as non-creator | All rejected; no instruction writes outcome except `settle`/fallback |
+| 12 | Oracle outage + refund handling | No valid observation through `settle_timeout_secs`; then fallback with the last pre-expiry push price; plus the no-price-at-all case | Fallback settles with `fallback: true` and a distinguishable event; no-price case stays `Pending` and `redeem_pair` still works |
+| 13 | Correct payout + redemption | After a YES settlement, a YES holder claims; a NO holder claims (pays 0) | `claim_winnings` pays 1 mUSDC per winning token; losing side pays 0; vault solvency holds |
+| 14 | Preservation of positions after settlement | Positions (YES/NO balances, cost basis) read before and after settle; `stats/recompute` run after settle | Balances unchanged by settlement itself; only `claim_winnings` changes them; stats match the on-chain outcome |
+
+Additional tests (from the design, not the brief): config immutability (no update instruction exists — assert the program has no such entrypoint); creator-fee accrual to the PDA ATA + restricted sweep; pause blocks settle/create but not claims/redemption; CPI failure atomicity (a failing `resolve_market` leaves the config `Pending`); pull-update flow end-to-end on devnet (Hermes update + settle in one transaction); BTC/ETH pull-only settlement on devnet (push accounts stale — §5.5).
+
+---
+
+## 10. Phased build plan (incremental — existing trading untouched)
+
+**Phase 0 — Decisions (now, before code).** Ask the PREDICT team: (a) will they accept an upstream oracle PR / upgrade the deployed program (Path C)? (b) does the wrapper (Path A) preserve PREDICT bounty eligibility, and would a fork (Path B) void it? Obtain a Pyth API key for Hermes (user action; backend/keeper storage only). Agree the defaults: observation window 3,600s, max staleness 300s, max confidence 200 bps, settle timeout 7 days.
+
+**Phase 1 — Wrapper program + Anchor tests (localnet).** `create_oracle_market`, `settle` (all 10 checks + CPI), `settle_timeout_fallback`, `claim_creator_fees`, `set_paused`. Unit + integration tests for cases 1–11 and 14 from §9 (localnet, fabricated Pyth accounts). **No frontend changes. No existing flows touched.** Exit criterion: `anchor test` green, including the CPI `resolve_market` against a locally deployed pm-AMM program.
+
+**Phase 2 — Devnet deployment + live verification.** Deploy the wrapper to devnet (new keypair; record the program ID; upgrade authority = deployer key, documented as must-rotate-to-multisig before mainnet). Create oracle markets for SOL/USD first (fresh push data), then BTC/USD and ETH/USD via the pull path. Settle real markets end-to-end, verify `claim_winnings` payouts and position preservation, run the §9 devnet cases (12, 13, pull flow). Exit criterion: at least one verified YES settlement and one verified NO settlement on devnet, with Solscan links, plus a verified fallback settlement on a test market.
+
+**Phase 3 — SDK + frontend + indexer.** SDK wrapper client (`createOracleMarket`, `settleOracleMarket` with Hermes pull-update composition), oracle market creation UI, market-detail settlement panels, `oracle_markets` migration + sync route, settlement status pills and the "how resolution works" explainer. Exit criterion: a user can create, trade, and watch an oracle market settle entirely from the live site.
+
+**Phase 4 — Demo, docs, submission.** End-to-end demo script (create → trade → expire → settle → claim), deployment instructions (`README` + `docs/`), update `SUBMISSION.md`/`ARCHITECTURE.md` with the oracle track. **Do not claim oracle settlement is operational until Phase 2's verified settlement transactions exist** — a deployed program without a verified settle is a claim, not a feature.
+
+**Schedule honesty:** the Solana hackathon deadline is Tue 8 Dec 2026, 22:00 WAT. Phases 1–2 are a multi-day build with a new-program audit surface; they must not displace the existing demo (creator-resolved copy trading), which is the submission's core. Oracle settlement is therefore a stretch track that ships only if Phases 1–2 verify cleanly — the existing app keeps working throughout, and nothing in this plan removes or weakens the current trading functionality to make the oracle work appear complete.
+
+---
+
+## 11. Open questions (only the user or the PREDICT team can answer)
+
+1. **Upstream (PREDICT team):** will they accept an oracle-settlement PR and upgrade the deployed program? If yes, Path C could eventually settle even the existing demo markets.
+2. **Bounty eligibility (PREDICT team / hackathon judges):** does the wrapper preserve "pm-AMM is core" eligibility? Does a fork void it? Do not build Path B without this answer.
+3. **Pyth API key:** who obtains it and where is it stored? (Needed for the keeper/frontend Hermes fetches; the settlement program itself needs none.)
+4. **Defaults:** observation window (3,600s proposed), max staleness (300s), max confidence (200 bps), settle timeout (7 days) — product decisions, not engineering ones.
+5. **Fallback policy:** is the §6.2 "last pre-expiry push price" fallback acceptable, or should a market with no observation stay unsettled indefinitely with only the `redeem_pair` exit?
+6. **Scope:** should oracle markets become the default for new crypto-price markets, or a separate market type alongside creator-resolved markets?
+7. **Keeper:** who runs the settlement keeper (the team, a cron, or purely user-submitted transactions)? Permissionless settle means anyone *can* settle, but in practice someone must bother — the demo needs a named keeper.
+
+---
+
+## Appendix — evidence log
+
+| Check | Method | Result | When |
+|---|---|---|---|
+| IDL inventory (35 instructions, no transfer/oracle) | Read `@pm-amm/sdk@0.2.0` `src/idl/pm_amm.json` | No authority-transfer or oracle instruction | 2026-12-02 |
+| `resolve_market` authority check | Read published Rust source `resolve_market.rs` (sparkfun-labs/pm-amm @ `d5b407b`) | `constraint = market.authority == signer.key() @ Unauthorized` | 2026-12-02 |
+| `initialize_market` authority/payer | Read published Rust source | `authority: Signer`, `payer = authority`; PDA-able via CPI | 2026-12-02 |
+| `claim_winnings` payout rule | Read published Rust source | Burns all YES+NO; 1 mUSDC per winning token; `_amount` ignored; requires `resolved` | 2026-12-02 |
+| Swap creator-fee rule | Read published Rust source `swap.rs` + SDK `dist/index.js:264` | `creator_usdc.owner == market.authority`; SDK derives the PDA ATA with `allowOwnerOffCurve=true` | 2026-12-02 |
+| Market account layout (443 bytes, no oracle fields) | Read published Rust source `state.rs` | `winning_side` u8 (0/1/2); 14 bytes padding | 2026-12-02 |
+| Deployed program upgrade authority | Devnet RPC `getAccountInfo` on program + program-data accounts | Upgrade authority `ETGKSFc7KMu32foPegEGiqFiDX3B2bPXhiFhvm8K7R6Y`; last deployed slot 511,269,300 | 2026-12-02 ~03:32 WAT |
+| Pyth receiver program + feed IDs | Pyth official listings (multiple sources agree) + on-chain embedded feed-ID comparison | Receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`; feed IDs as in §5.2 | 2026-12-02 |
+| Feed account derivation | `find_program_address([shard u16 LE=0, feed_id], pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT)` | Reproduces published SOL/USD + USDC/USD addresses exactly | 2026-12-02 |
+| `PriceUpdateV2` layout | Parsed live devnet accounts (BTC/ETH/SOL/USDC) | Discriminator `22f123639d7ef4cd`; feed_id @41; price i64 @73; conf @81; expo i32 @89; publish_time @93 | 2026-12-02 ~03:40 WAT |
+| Devnet feed liveness | Live devnet `getAccountInfo` on the three feed accounts | SOL/USD fresh (25 s); BTC/USD stale 4.8 d; ETH/USD stale 14.6 d | 2026-12-02 ~03:40 WAT |
+| App resolution flow today | Read `src/lib/predict/verify.ts`, `client.ts`, `src/lib/analytics/metrics.ts`, `scripts/resolve-and-claim.ts`, `supabase/migrations/0002_markets_trades.sql` | Frontend never resolves; builder script resolves; recording verifies txs on-chain; stats re-read chain state | 2026-12-02 |
+
+### Sources
+
+- pm-AMM IDL + SDK: `@pm-amm/sdk@0.2.0` (workspace `node_modules`), program ID `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`.
+- pm-AMM Rust source + README (Known Limitations, Roadmap): `github.com/sparkfun-labs/pm-amm`, commit `d5b407b`.
+- Pyth feed IDs, receiver program, pull model: Pyth official docs (`docs.pyth.network`), Pyth price-feed listings, Solana developer docs (Pyth receiver `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`); all feed IDs and the derivation were additionally verified against live devnet account data as logged above.
+- MirrorMarkets repo state as read 2026-12-02 ~03:30–03:45 WAT (parallel QA-fix batch in progress; re-verify before building).

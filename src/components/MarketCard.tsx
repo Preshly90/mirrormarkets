@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { MarketView } from "@/lib/predict/markets";
 import { formatMusdc, formatPrice, formatTimeLeft } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
+import { ResolutionBadge } from "@/components/OracleBadge";
 
 function statusBadge(status: MarketView["status"]) {
   if (status === "active")
@@ -13,7 +14,7 @@ function statusBadge(status: MarketView["status"]) {
   return "border-slate-400/30 bg-slate-400/10 text-slate-300";
 }
 
-export function MarketCard({ market }: { market: MarketView }) {
+export function MarketCard({ market, isOracle = false }: { market: MarketView; isOracle?: boolean }) {
   const noPrice = 1 - market.yesPrice;
   const secondsLeft = market.endTs - Math.floor(Date.now() / 1000);
   return (
@@ -31,6 +32,9 @@ export function MarketCard({ market }: { market: MarketView }) {
         >
           {market.status}
         </span>
+      </div>
+      <div className="mt-2">
+        <ResolutionBadge isOracle={isOracle} />
       </div>
 
       {/* Probability is the focal point: big numbers, labels small. */}

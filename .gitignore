@@ -39,3 +39,13 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# anchor workspace build output + program keypairs (never commit keys)
+/anchor/target/
+
+# anchor workspace (oracle settlement wrapper)
+anchor/node_modules/
+anchor/.anchor/
+anchor/tests/fixtures/accounts/
+anchor/tests/fixtures/price_accounts.json
+anchor/tests/fixtures/validator_accounts.args

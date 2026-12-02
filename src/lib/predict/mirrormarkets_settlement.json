@@ -1,0 +1,1207 @@
+{
+  "address": "CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM",
+  "metadata": {
+    "name": "mirrormarkets_settlement",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Oracle settlement wrapper for MirrorMarkets pm-AMM markets (Pyth pull oracle, CPI resolve)"
+  },
+  "instructions": [
+    {
+      "name": "claim_creator_fees",
+      "discriminator": [
+        0,
+        23,
+        125,
+        234,
+        156,
+        118,
+        134,
+        89
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "signer": true
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "market_authority",
+          "docs": [
+            "used as the transfer authority via `invoke_signed`."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.market_id",
+                "account": "OracleMarketConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "collateral mint."
+          ]
+        },
+        {
+          "name": "creator_fee_ata",
+          "docs": [
+            "The PDA's creator-fee ATA; must be the derived ATA for the market's",
+            "collateral mint (checked in the handler)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "creator_ata",
+          "docs": [
+            "Any token account owned by the creator for the same mint."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_oracle_market",
+      "discriminator": [
+        95,
+        221,
+        56,
+        236,
+        83,
+        138,
+        200,
+        135
+      ],
+      "accounts": [
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "market_authority",
+          "docs": [
+            "The market-authority PDA; created here and funded below so it can pay",
+            "for the pm-AMM accounts as `initialize_market`'s payer."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "arg",
+                "path": "market_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market",
+          "docs": [
+            "Created by the `initialize_market` CPI (does not exist yet)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "yes_mint",
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "writable": true
+        },
+        {
+          "name": "vault",
+          "writable": true
+        },
+        {
+          "name": "yes_metadata",
+          "writable": true
+        },
+        {
+          "name": "no_metadata",
+          "writable": true
+        },
+        {
+          "name": "oracle_config",
+          "docs": [
+            "The immutable oracle config. Fails if a config already exists for",
+            "this market (one config per market, written once)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  114,
+                  97,
+                  99,
+                  108,
+                  101,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "pause_config",
+          "docs": [
+            "Pause switch; must be initialized once via `initialize_pause`."
+          ]
+        },
+        {
+          "name": "collateral_mint",
+          "docs": [
+            "Any SPL mint is accepted as collateral (pm-AMM supports any mint);",
+            "production use passes the mock USDC mint (`MUSDC_MINT`)."
+          ]
+        },
+        {
+          "name": "pm_amm_program"
+        },
+        {
+          "name": "token_metadata_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "rent",
+          "address": "SysvarRent111111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "market_id",
+          "type": "u64"
+        },
+        {
+          "name": "end_ts",
+          "type": "i64"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "initial_price_bps",
+          "type": "u16"
+        },
+        {
+          "name": "pyth_feed_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "asset_symbol",
+          "type": "string"
+        },
+        {
+          "name": "operator",
+          "type": {
+            "defined": {
+              "name": "Operator"
+            }
+          }
+        },
+        {
+          "name": "target_price",
+          "type": "i64"
+        },
+        {
+          "name": "target_expo",
+          "type": "i32"
+        },
+        {
+          "name": "observation_policy",
+          "type": {
+            "defined": {
+              "name": "ObservationPolicy"
+            }
+          }
+        },
+        {
+          "name": "observation_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "max_staleness_secs",
+          "type": "u64"
+        },
+        {
+          "name": "max_conf_bps",
+          "type": "u16"
+        },
+        {
+          "name": "settle_timeout_secs",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "initialize_pause",
+      "discriminator": [
+        70,
+        32,
+        55,
+        248,
+        231,
+        46,
+        123,
+        153
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "pause_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  97,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "set_paused",
+      "discriminator": [
+        91,
+        60,
+        125,
+        192,
+        176,
+        225,
+        166,
+        218
+      ],
+      "accounts": [
+        {
+          "name": "pause_authority",
+          "signer": true
+        },
+        {
+          "name": "pause_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  97,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "paused",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "settle",
+      "discriminator": [
+        175,
+        42,
+        185,
+        87,
+        144,
+        131,
+        102,
+        212
+      ],
+      "accounts": [
+        {
+          "name": "settler",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  114,
+                  97,
+                  99,
+                  108,
+                  101,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market_authority",
+          "docs": [
+            "used as the `resolve_market` signer via `invoke_signed`."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.market_id",
+                "account": "OracleMarketConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_update",
+          "docs": [
+            "handler and deserialized with the receiver SDK (never hand-rolled)."
+          ]
+        },
+        {
+          "name": "pause_config",
+          "docs": [
+            "Pause switch; must be initialized once via `initialize_pause`."
+          ]
+        },
+        {
+          "name": "pm_amm_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "settle_timeout_fallback",
+      "discriminator": [
+        33,
+        142,
+        201,
+        130,
+        69,
+        110,
+        99,
+        90
+      ],
+      "accounts": [
+        {
+          "name": "settler",
+          "signer": true
+        },
+        {
+          "name": "market",
+          "writable": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  111,
+                  114,
+                  97,
+                  99,
+                  108,
+                  101,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "market_authority",
+          "docs": [
+            "used as the `resolve_market` signer via `invoke_signed`."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  95,
+                  97,
+                  117,
+                  116,
+                  104,
+                  111,
+                  114,
+                  105,
+                  116,
+                  121
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.market_id",
+                "account": "OracleMarketConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "price_update",
+          "docs": [
+            "handler and deserialized with the receiver SDK (never hand-rolled)."
+          ]
+        },
+        {
+          "name": "pause_config",
+          "docs": [
+            "Pause switch; must be initialized once via `initialize_pause`."
+          ]
+        },
+        {
+          "name": "pm_amm_program"
+        }
+      ],
+      "args": []
+    }
+  ],
+  "accounts": [
+    {
+      "name": "MarketAuthority",
+      "discriminator": [
+        19,
+        59,
+        207,
+        57,
+        137,
+        173,
+        164,
+        144
+      ]
+    },
+    {
+      "name": "OracleMarketConfig",
+      "discriminator": [
+        206,
+        188,
+        112,
+        170,
+        80,
+        182,
+        38,
+        201
+      ]
+    },
+    {
+      "name": "SettlementPause",
+      "discriminator": [
+        190,
+        244,
+        251,
+        142,
+        85,
+        137,
+        20,
+        70
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "CreatorFeesClaimed",
+      "discriminator": [
+        189,
+        178,
+        21,
+        181,
+        171,
+        179,
+        131,
+        1
+      ]
+    },
+    {
+      "name": "OracleMarketCreated",
+      "discriminator": [
+        101,
+        32,
+        123,
+        10,
+        99,
+        198,
+        22,
+        237
+      ]
+    },
+    {
+      "name": "SettlementEvent",
+      "discriminator": [
+        48,
+        132,
+        218,
+        111,
+        54,
+        173,
+        61,
+        129
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "MarketNotExpired",
+      "msg": "Market has not expired yet"
+    },
+    {
+      "code": 6001,
+      "name": "MarketAlreadyResolved",
+      "msg": "Market is already resolved"
+    },
+    {
+      "code": 6002,
+      "name": "WrongOracleOwner",
+      "msg": "Price account is owned by the wrong program"
+    },
+    {
+      "code": 6003,
+      "name": "WrongFeed",
+      "msg": "Price feed ID does not match the market config"
+    },
+    {
+      "code": 6004,
+      "name": "InvalidPrice",
+      "msg": "Price must be positive"
+    },
+    {
+      "code": 6005,
+      "name": "InvalidExponent",
+      "msg": "Price exponent out of range"
+    },
+    {
+      "code": 6006,
+      "name": "FuturePublishTime",
+      "msg": "Price publish time is in the future"
+    },
+    {
+      "code": 6007,
+      "name": "ObservationOutsideWindow",
+      "msg": "Price is outside the observation window"
+    },
+    {
+      "code": 6008,
+      "name": "StalePrice",
+      "msg": "Price is too stale"
+    },
+    {
+      "code": 6009,
+      "name": "ExcessiveUncertainty",
+      "msg": "Confidence interval exceeds the configured maximum"
+    },
+    {
+      "code": 6010,
+      "name": "Paused",
+      "msg": "Market is paused"
+    },
+    {
+      "code": 6011,
+      "name": "Unauthorized",
+      "msg": "Caller is not authorized for this action"
+    },
+    {
+      "code": 6012,
+      "name": "InvalidConfig",
+      "msg": "Invalid market configuration"
+    },
+    {
+      "code": 6013,
+      "name": "FallbackNotOpen",
+      "msg": "Fallback period has not opened yet"
+    },
+    {
+      "code": 6014,
+      "name": "NoPreExpiryPrice",
+      "msg": "No pre-expiry price observation exists"
+    },
+    {
+      "code": 6015,
+      "name": "NoCreatorFees",
+      "msg": "No creator fees to claim"
+    },
+    {
+      "code": 6016,
+      "name": "InvalidMarketAccount",
+      "msg": "Invalid market account"
+    },
+    {
+      "code": 6017,
+      "name": "ArithmeticError",
+      "msg": "Arithmetic error"
+    }
+  ],
+  "types": [
+    {
+      "name": "CreatorFeesClaimed",
+      "docs": [
+        "Emitted by `claim_creator_fees`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "amount",
+            "type": "u64"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FinalOutcome",
+      "docs": [
+        "Outcome written once by `settle` / `settle_timeout_fallback`."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Yes"
+          },
+          {
+            "name": "No"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketAuthority",
+      "docs": [
+        "The pm-AMM market authority for wrapper-created markets.",
+        "Seeds: `[\"market_authority\", market_id as u64 LE]`. Holds the SOL that",
+        "funds `initialize_market` (market/mints/vault/metadata rent) and receives",
+        "the creator's 50% swap-fee share in its collateral ATA."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketStatus",
+      "docs": [
+        "Settlement lifecycle. `SettlementFailed` is part of the §4.3 enum; in this",
+        "design a failed settle aborts the transaction so nothing is recorded and",
+        "the market stays `Pending` (retryable) — the variant is reserved."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Pending"
+          },
+          {
+            "name": "Settled"
+          },
+          {
+            "name": "SettlementFailed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ObservationPolicy",
+      "docs": [
+        "Which observation the settlement price must satisfy."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "AtExpiry"
+          },
+          {
+            "name": "AtSettlement"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Operator",
+      "docs": [
+        "Price comparison operator. Equality is defined by the operator, never",
+        "ambiguous: `Above` is strict, `AtOrAbove` includes equality."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Above"
+          },
+          {
+            "name": "AtOrAbove"
+          },
+          {
+            "name": "Below"
+          },
+          {
+            "name": "AtOrBelow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OracleMarketConfig",
+      "docs": [
+        "Immutable oracle rules for one wrapper-created pm-AMM market.",
+        "Seeds: `[\"oracle_config\", market_pda]`. No update instruction exists."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "pyth_feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "oracle_program_id",
+            "type": "pubkey"
+          },
+          {
+            "name": "asset_symbol",
+            "type": "string"
+          },
+          {
+            "name": "operator",
+            "type": {
+              "defined": {
+                "name": "Operator"
+              }
+            }
+          },
+          {
+            "name": "target_price",
+            "type": "i64"
+          },
+          {
+            "name": "target_expo",
+            "type": "i32"
+          },
+          {
+            "name": "expiry_ts",
+            "type": "i64"
+          },
+          {
+            "name": "observation_policy",
+            "type": {
+              "defined": {
+                "name": "ObservationPolicy"
+              }
+            }
+          },
+          {
+            "name": "observation_window_secs",
+            "type": "u64"
+          },
+          {
+            "name": "max_staleness_secs",
+            "type": "u64"
+          },
+          {
+            "name": "max_conf_bps",
+            "type": "u16"
+          },
+          {
+            "name": "settle_timeout_secs",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "MarketStatus"
+              }
+            }
+          },
+          {
+            "name": "final_price",
+            "type": "i64"
+          },
+          {
+            "name": "final_expo",
+            "type": "i32"
+          },
+          {
+            "name": "final_publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "final_outcome",
+            "type": {
+              "option": {
+                "defined": {
+                  "name": "FinalOutcome"
+                }
+              }
+            }
+          },
+          {
+            "name": "settle_signature",
+            "type": {
+              "array": [
+                "u8",
+                64
+              ]
+            }
+          },
+          {
+            "name": "settle_slot",
+            "type": "u64"
+          },
+          {
+            "name": "fallback",
+            "type": "bool"
+          },
+          {
+            "name": "creator_wallet",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "OracleMarketCreated",
+      "docs": [
+        "Emitted by `create_oracle_market`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "creator",
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "asset_symbol",
+            "type": "string"
+          },
+          {
+            "name": "operator",
+            "type": {
+              "defined": {
+                "name": "Operator"
+              }
+            }
+          },
+          {
+            "name": "target_price",
+            "type": "i64"
+          },
+          {
+            "name": "target_expo",
+            "type": "i32"
+          },
+          {
+            "name": "expiry_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementEvent",
+      "docs": [
+        "Emitted by `settle` and `settle_timeout_fallback` (the primary on-chain",
+        "settlement record; `settle_signature` in the config is zeros — see the",
+        "note at the top of this file)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "price",
+            "type": "i64"
+          },
+          {
+            "name": "expo",
+            "type": "i32"
+          },
+          {
+            "name": "publish_time",
+            "type": "i64"
+          },
+          {
+            "name": "outcome",
+            "type": {
+              "defined": {
+                "name": "FinalOutcome"
+              }
+            }
+          },
+          {
+            "name": "settler",
+            "type": "pubkey"
+          },
+          {
+            "name": "fallback",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementPause",
+      "docs": [
+        "Global pause switch. Seeds: `[\"settlement_pause\"]`.",
+        "While paused, `create_oracle_market`, `settle` and",
+        "`settle_timeout_fallback` fail. `claim_creator_fees` and all pm-AMM-side",
+        "instructions (`claim_winnings`, `redeem_pair`, swaps) are never paused —",
+        "a pause must never trap user funds."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "pause_authority",
+            "type": "pubkey"
+          }
+        ]
+      }
+    }
+  ]
+}

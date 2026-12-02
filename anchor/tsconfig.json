@@ -1,0 +1,1 @@
+{"compilerOptions":{"esModuleInterop":true,"forceConsistentCasingInFileNames":true,"module":"commonjs","outDir":"dist","resolveJsonModule":true,"rootDir":".","skipLibCheck":true,"strict":true,"target":"es2020","types":["mocha","node"]},"exclude":["node_modules"],"include":["tests/**/*.ts"]}

@@ -1,0 +1,7 @@
+[workspace]
+members = ["programs/*"]
+resolver = "2"
+
+# anchor build requires overflow-checks (same as pm-amm's workspace).
+[profile.release]
+overflow-checks = true

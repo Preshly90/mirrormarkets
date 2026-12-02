@@ -258,6 +258,89 @@ export interface Database {
         Update: Partial<Database["public"]["Tables"]["auth_nonces"]["Insert"]>;
         Relationships: [];
       };
+      /** Oracle settlement wrapper index — display cache only, chain is truth. */
+      oracle_markets: {
+        Row: {
+          market_id: number;
+          market_pda: string;
+          pyth_feed_id: string;
+          oracle_program_id: string;
+          asset_symbol: string;
+          operator: "above" | "at_or_above" | "below" | "at_or_below";
+          target_price_6dp: number;
+          expiry_ts: string;
+          observation_policy: "at_expiry" | "at_settlement";
+          observation_window_secs: number;
+          max_staleness_secs: number;
+          max_conf_bps: number;
+          settle_timeout_secs: number;
+          status: "pending" | "settled" | "settlement_failed";
+          observed_price_raw: number | null;
+          observed_expo: number | null;
+          observed_at: string | null;
+          outcome: "yes" | "no" | null;
+          fallback: boolean;
+          settle_signature: string | null;
+          settle_slot: number | null;
+          creator_wallet: string;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          market_id: number;
+          market_pda: string;
+          pyth_feed_id: string;
+          oracle_program_id: string;
+          asset_symbol: string;
+          operator: "above" | "at_or_above" | "below" | "at_or_below";
+          target_price_6dp: number;
+          expiry_ts: string;
+          observation_policy: "at_expiry" | "at_settlement";
+          observation_window_secs: number;
+          max_staleness_secs: number;
+          max_conf_bps: number;
+          settle_timeout_secs: number;
+          status?: "pending" | "settled" | "settlement_failed";
+          observed_price_raw?: number | null;
+          observed_expo?: number | null;
+          observed_at?: string | null;
+          outcome?: "yes" | "no" | null;
+          fallback?: boolean;
+          settle_signature?: string | null;
+          settle_slot?: number | null;
+          creator_wallet: string;
+        };
+        Update: Partial<Database["public"]["Tables"]["oracle_markets"]["Insert"]>;
+        Relationships: [];
+      };
+      settlement_events: {
+        Row: {
+          id: string;
+          market_id: number;
+          settle_signature: string;
+          settle_slot: number | null;
+          observed_price_raw: number | null;
+          observed_expo: number | null;
+          observed_at: string | null;
+          outcome: "yes" | "no" | null;
+          fallback: boolean;
+          settler: string | null;
+          created_at: string;
+        };
+        Insert: {
+          market_id: number;
+          settle_signature: string;
+          settle_slot?: number | null;
+          observed_price_raw?: number | null;
+          observed_expo?: number | null;
+          observed_at?: string | null;
+          outcome?: "yes" | "no" | null;
+          fallback?: boolean;
+          settler?: string | null;
+        };
+        Update: Partial<Database["public"]["Tables"]["settlement_events"]["Insert"]>;
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;

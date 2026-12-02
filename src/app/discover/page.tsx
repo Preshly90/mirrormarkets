@@ -1,9 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useMarkets } from "@/hooks/useMarkets";
 import { MarketCard } from "@/components/MarketCard";
 import { EmptyState } from "@/components/EmptyState";
+import { getSupabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils/cn";
 
 type Tab = "trending" | "active" | "resolved";
@@ -15,6 +17,29 @@ export default function DiscoverPage() {
   const [tab, setTab] = useState<Tab>("trending");
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
+  const [oracleIds, setOracleIds] = useState<Set<number>>(new Set());
+
+  // Oracle markets are indexed in public.oracle_markets by the sync-oracle
+  // route; creator-resolved markets never appear there.
+  useEffect(() => {
+    const sb = getSupabase();
+    if (!sb) return;
+    let cancelled = false;
+    void sb
+      .from("oracle_markets")
+      .select("market_id")
+      .then(
+        ({ data }) => {
+          if (!cancelled && data) setOracleIds(new Set(data.map((r) => r.market_id)));
+        },
+        () => {
+          /* cache unavailable — cards fall back to "creator resolves" */
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const filtered = useMemo(() => {
     let list = markets;
@@ -50,7 +75,10 @@ export default function DiscoverPage() {
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
           Live PREDICT pm-AMM markets on Solana Devnet. Probabilities come from the AMM&apos;s
           current reserves; liquidity is the pool value (not volume — volume is not
-          on-chain). Markets refresh every 15 seconds.
+          on-chain). Markets refresh every 15 seconds.{" "}
+          <Link href="/create-oracle" className="font-semibold text-green-400 hover:text-green-300">
+            Create an oracle-settled market →
+          </Link>
         </p>
       </div>
 
@@ -146,7 +174,7 @@ export default function DiscoverPage() {
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((m) => (
-            <MarketCard key={m.pda.toBase58()} market={m} />
+            <MarketCard key={m.pda.toBase58()} market={m} isOracle={oracleIds.has(m.marketId)} />
           ))}
         </div>
       )}

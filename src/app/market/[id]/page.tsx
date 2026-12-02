@@ -4,11 +4,14 @@ import { use } from "react";
 import Link from "next/link";
 import { useMarkets } from "@/hooks/useMarkets";
 import { useBalances } from "@/hooks/useBalances";
+import { useOracleMarket } from "@/hooks/useOracleMarket";
 import { useWallet } from "@/components/WalletProvider";
 import { TradeTicket } from "@/components/TradeTicket";
 import { Disclaimer } from "@/components/Disclaimer";
 import { EmptyState } from "@/components/EmptyState";
 import { AccountLink } from "@/components/TxLink";
+import { OracleSettlementPanel } from "@/components/OracleSettlementPanel";
+import { ResolutionBadge } from "@/components/OracleBadge";
 import { formatMusdc, formatPrice, formatTimeLeft } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 
@@ -34,6 +37,8 @@ export default function MarketDetailPage({
     publicKey,
     market ? { yesMint: market.account.yesMint, noMint: market.account.noMint } : null,
   );
+
+  const oracle = useOracleMarket(market?.marketId ?? 0, market?.pda ?? null);
 
   if (loading && !market) {
     return <p className="text-sm text-slate-400">Loading market from Devnet…</p>;
@@ -92,7 +97,9 @@ export default function MarketDetailPage({
           <h1 className="max-w-2xl text-3xl font-bold leading-tight tracking-tight text-slate-50">
             {market.name}
           </h1>
-          <span
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <ResolutionBadge isOracle={oracle.isOracle} />
+            <span
             className={cn(
               "shrink-0 rounded-full border px-3 py-1 text-xs font-medium capitalize",
               market.status === "active" &&
@@ -108,6 +115,7 @@ export default function MarketDetailPage({
               ? ` — ${winning === 1 ? "YES" : "NO"} won`
               : ""}
           </span>
+          </div>
         </div>
 
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
@@ -154,20 +162,29 @@ export default function MarketDetailPage({
           </div>
         </dl>
 
-        <div className="mt-5 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm leading-relaxed">
-          <p className="font-semibold text-slate-200">Resolution — creator-controlled</p>
-          <p className="mt-1 text-slate-400">
-            This market is resolved manually by its creator. There is no oracle and no
-            dispute process in this demo. The resolver is{" "}
-            <AccountLink address={market.authority} />. Winning YES tokens pay 1 mUSDC each;
-            winning NO tokens pay 1 mUSDC each; losing tokens pay nothing.
-          </p>
-          {market.status === "resolved" ? (
-            <p className="mt-1 font-semibold text-slate-200">
-              Resolved: {winning === 1 ? "YES" : winning === 2 ? "NO" : "outcome not recorded"}.
+        {!oracle.isOracle ? (
+          <div className="mt-5 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5 text-sm leading-relaxed">
+            <p className="font-semibold text-slate-200">Resolution — creator-controlled</p>
+            <p className="mt-1 text-slate-400">
+              This market is resolved manually by its creator. There is no oracle and no
+              dispute process in this demo. The resolver is{" "}
+              <AccountLink address={market.authority} />. Winning YES tokens pay 1 mUSDC each;
+              winning NO tokens pay 1 mUSDC each; losing tokens pay nothing.
             </p>
-          ) : null}
-        </div>
+            {market.status === "resolved" ? (
+              <p className="mt-1 font-semibold text-slate-200">
+                Resolved: {winning === 1 ? "YES" : winning === 2 ? "NO" : "outcome not recorded"}.
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          <OracleSettlementPanel
+            market={market}
+            row={oracle.row}
+            chainConfig={oracle.chainConfig}
+            chainError={oracle.chainError}
+          />
+        )}
 
         {publicKey ? (
           <p className="mt-4 text-sm text-slate-400">
