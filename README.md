@@ -70,18 +70,18 @@ See `docs/TRACTION.md` for the running log with Solscan links.
 | Metric | Value (2026-12-02) |
 |---|---|
 | Demo users (wallets funded) | 4 — builder + Trader A, B, C, each 1,000 mUSDC |
-| Markets created | 0 — **blocked on devnet SOL** (see below) |
-| Trades | 0 — same blocker |
-| Volume | 0 mUSDC |
+| Markets created | 9 (builder, 10 mUSDC seed each) |
+| Trades | 3 — A bought 5 mUSDC twice, B copied 2.5 mUSDC at 50% with its own signature |
+| Volume | 12.5 mUSDC |
+| Resolved + claimed | Market #267361431037972 resolved YES; A claimed 15.5231 mUSDC, B claimed 3.1433 mUSDC |
 
-**Blocker:** every wallet holds 1,000 mUSDC but **0 SOL** — the pm-AMM faucet's SOL
-reserve is empty (`solSkipped: "reserve"`) and the public RPC airdrop is closed
-(410 Gone: use faucet.solana.com). No transaction can pay fees until devnet SOL is
-claimed in a browser at [faucet.solana.com](https://faucet.solana.com) (or
-[devnetfaucet.org](https://devnetfaucet.org)) for the builder wallet first
-(`FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`), then A/B/C. The scripts to
-create demo markets and run the swap rehearsal are ready:
-`npx tsx scripts/create-demo-markets.ts` then `npx tsx scripts/rehearse-swap.ts`.
+**Blocker cleared 2026-12-02:** 20 devnet SOL was claimed for the builder wallet
+(via [devnetfaucet.org](https://devnetfaucet.org)) and the rehearsal ran green —
+all 20 transactions verified on-chain. Final balances: builder 15.7498 SOL /
+910.125 mUSDC; A 2.0 / 1,005.52; B 1.0 / 1,000.64; C 1.0 / 1,000. The scripts
+used: `npx tsx scripts/fund-from-builder.ts`,
+`npx tsx scripts/create-demo-markets.ts`, `npx tsx scripts/rehearse-copy.ts`,
+`npx tsx scripts/resolve-and-claim.ts`.
 
 ## Quick start
 
@@ -89,7 +89,7 @@ create demo markets and run the swap rehearsal are ready:
 npm install
 cp .env.example .env.local   # fill in Supabase when you have a project (optional)
 npm run dev                  # http://localhost:3000
-npm test                     # 38 unit tests (units, copy engine, metrics, quotes, validation)
+npm test                     # 51 tests (units, copy engine, metrics, quotes, validation, claims, settings sync)
 npm run build
 ```
 
