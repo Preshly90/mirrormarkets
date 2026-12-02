@@ -58,30 +58,33 @@ small copy trades on short-duration markets need. (Full comparison in
 
 ## Real traction (on-chain only)
 
-Full log with Solscan links: `docs/TRACTION.md`.
+Full log with Solscan links: `docs/TRACTION.md`. Verified 2026-12-02 ~01:24 WAT
+(all 20 transactions confirmed on-chain via `getTransaction`, `err: null`).
 
-- **Users:** 4 demo wallets funded, 1,000 mUSDC each — builder
-  `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`, Trader A
-  `2TLJmckmT2m47mZXVSMMkGpEy1fxFrKCYuGPkNzF4C1E`, Trader B
+- **Users:** 4 wallets funded — builder
+  `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` (20 devnet SOL claimed),
+  Trader A `2TLJmckmT2m47mZXVSMMkGpEy1fxFrKCYuGPkNzF4C1E`, Trader B
   `77ePZVv9oK3qwbBpzjRZPVCNXnbVRmhuEVjHZ8D2Wj6U`, Trader C
-  `8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez`
-- **Markets created:** 0 — blocked on devnet SOL (see below)
-- **Trades:** 0 — same blocker
-- **Volume:** 0 mUSDC
+  `8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez` (1 SOL + 1,000 mUSDC each)
+- **Markets created:** 9 by the builder (10 mUSDC seed each), e.g. #267361431037972
+  "BTC above $100k, 6 min", #219848775636803 "SOL outperforms BTC, 8 min"
+- **Trades:** 3 on market #267361431037972 — Trader A bought 5 mUSDC of YES twice,
+  Trader B copied 2.5 mUSDC at 50% with its own signature
+- **Volume:** 12.5 mUSDC. Market #267361431037972 resolved YES by the builder;
+  A claimed 15.5231 mUSDC, B claimed 3.1433 mUSDC. #219848775636803 resolved NO.
+- **Live sync:** the deployed app's `POST /api/markets/sync` populated Supabase
+  with 2,391 markets (243 active) on 2026-12-02 ~02:44 WAT, including all 9
+  rehearsal markets.
 
-**Blocker (honest):** all four wallets hold 1,000 mUSDC but 0 SOL. The pm-AMM
-faucet's SOL reserve is empty and the public RPC airdrop is closed (410 Gone), so
-no transaction can pay fees until devnet SOL is claimed in a browser at
-faucet.solana.com for the builder wallet first. The market-creation and swap
-rehearsal scripts are ready (`scripts/create-demo-markets.ts`,
-`scripts/rehearse-swap.ts`) and will produce real signatures the moment SOL lands.
-Nothing in the traction log is projected or fabricated.
+Nothing in the traction log is projected or fabricated. The 9 rehearsal markets
+have since expired (6–16 min durations); fresh short-duration markets will be
+created for the judge demo.
 
 ## Links
 
 - GitHub repo: https://github.com/Preshly90/mirrormarkets
-- Live demo: _(Vercel URL — pending deployment; no credentials yet)_
-- Pitch video (max 3 min): _(pending — to be recorded after the SOL blocker clears)_
+- Live demo: https://mirrormarkets.vercel.app (deployed, Vercel Hobby)
+- Pitch video (max 3 min): _(pending — to be recorded after the browser demo run)_
 - Technical architecture: `ARCHITECTURE.md` in the repo
 
 ## What was built during the hackathon
@@ -96,7 +99,12 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
 - Resolution is creator-controlled (no oracle, no dispute process).
 - No external audit — neither PREDICT (per its own documentation) nor
   MirrorMarkets. Not mainnet-ready; do not use with real funds.
-- Supabase project not yet provisioned: social features (follow/feed/copy settings
-  persistence) degrade gracefully to chain-only mode until credentials land.
-- Live demo URL and pitch video pending (deployment credentials; SOL blocker for
-  the rehearsal footage).
+- Try Demo burner wallets receive 1,000 mUSDC from the faucet but 0 SOL, so a
+  fresh burner cannot pay transaction fees until it gets devnet SOL. The
+  pre-funded demo wallets (Trader A, B, C) are the workaround, and the trade
+  panel warns plainly when a wallet has too little SOL.
+- Rehearsal trades are recorded on-chain only so far — trader profiles and the
+  leaderboard do not yet show them (seeding from the verified on-chain log is
+  planned before submission).
+- Beginner-friendly trade panel live since 2026-12-02 (plain-language errors,
+  pre-flight SOL check, corrected average price, YES/NO explainers).
