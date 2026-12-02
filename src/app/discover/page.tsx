@@ -166,7 +166,7 @@ export default function DiscoverPage() {
           body={
             <p>
               {tab === "resolved"
-                ? "Resolved demo markets will appear here once the short-duration demo markets close and their creators resolve them."
+                ? "Resolved markets will appear here once markets close and are resolved (creator-resolved markets by their creator; oracle markets by Pyth price)."
                 : "Try a different category or search term, or switch tabs."}
             </p>
           }

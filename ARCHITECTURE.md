@@ -5,8 +5,10 @@
 > **Status:** this document is the Task 1 deliverable. It is the build contract for Tasks 2–6.
 > **Network: Solana Devnet ONLY. All tokens are mock USDC (mUSDC) with no monetary value.**
 >
-> **Disclosures (also shown in-app, see §7):** markets resolve at the discretion of their
-> creator (no oracle); the PREDICT protocol documentation currently identifies the absence
+> **Disclosures (also shown in-app, see §7):** markets MirrorMarkets creates settle
+> by Pyth Network oracle price; pre-existing PREDICT markets resolve at the
+> discretion of their creator — check the badge on each market. The PREDICT
+> protocol documentation currently identifies the absence
 > of an external audit. MirrorMarkets is a hackathon demo on Devnet. It is not audited and
 > is not mainnet-ready.
 
@@ -157,11 +159,19 @@ sample (≥5 resolved predictions for accuracy boards) and always show sample si
 3. **RPC.** Devnet public RPC is rate-limited. All reads are batched
    (`fetchMarkets`, `getMultipleParsedAccounts`); polling is ≥15 s and pauses when
    the tab is hidden. A single shared `Connection` is used app-wide.
-4. **Disclosure.** Creator-controlled resolution and the absence of an external audit
+4. **Disclosure.** Resolution (oracle-settled for markets created here, creator-controlled for pre-existing PREDICT markets) and the absence of an external audit
    are disclosed visibly in-app (market detail + footer/about) and in the submission's
    known-limitations section. Nothing is presented as audited or mainnet-ready.
 
 ### 1.7 Why there is no custom Solana program
+
+> **Superseded 2026-12-02:** the oracle settlement wrapper (Anchor program
+> `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`,
+> `anchor/programs/mirrormarkets_settlement`) is now deployed on Devnet — a
+> user-approved exception to this section. The pm-AMM remains the only market
+> execution engine; the wrapper creates pm-AMM markets with its PDA as authority
+> and settles them by Pyth price via CPI into `resolve_market`. The rest of this
+> section records the original Task 1 decision.
 
 MirrorMarkets deploys **no custom on-chain program**. It integrates with PREDICT's
 already-deployed pm-AMM program (`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`)
@@ -200,8 +210,7 @@ plainly, as engineering rather than marketing.
   side is heavily bought. The pm-AMM is purpose-built: the curve is the
   normal-CDF price function, liquidity decays with time, and resolution is a
   first-class program state (`winningSide`) with a 1:1 claim.
-- **pm-AMM trade-offs (honest).** Resolution is creator-controlled (no oracle),
-  and the protocol has no external audit yet — both disclosed in-app and in the
+- **pm-AMM trade-offs (honest).** Resolution on the pm-AMM itself is creator-controlled (no oracle in the protocol); markets MirrorMarkets creates settle by Pyth oracle price through the wrapper instead — and the protocol has no external audit yet — both disclosed in-app and in the
   submission. The 2% swap fee is higher than a typical CP-AMM swap, and prices
   are quoted from stored reserves that must be rescaled to `now` (which is why
   quoting is done only through the official helpers). For a Devnet social
@@ -398,9 +407,9 @@ solana-mirrormarkets/
 | R4 | Devnet public RPC rate-limits (429) | Reads fail, UI stalls | Batched reads only (`fetchMarkets`, `getMultipleParsedAccounts`); ≥15 s polling; pause when tab hidden; one shared `Connection`; optional `NEXT_PUBLIC_SOLANA_RPC_URL` override |
 | R5 | Same program ID on mainnet | A mainnet mint/RPC would move real money | Devnet constants are hard-coded, not env-configurable; mainnet USDC mint never appears in code; CI grep in QA |
 | R6 | mUSDC vs real USDC confusion | Wrong mint = wrong money | Mint constant `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` in one file; UI labels "mUSDC — test token, no monetary value" everywhere |
-| R7 | Stored reserves date from `lastAccrualTs` | Quotes over-promise +15–80%, swaps fail `SlippageExceeded (6007)` | **Only** `quoteSwap`/`minOutput` from the official helpers; a lint rule + code review gate forbids hand-rolled quotes |
+| R7 | Stored reserves date from `lastAccrualTs` | Quotes over-promise +15–80%, swaps fail `SlippageExceeded (6007)` | **Only** `quoteSwap`/`minOutput` from the official helpers; a lint rule + code review gate forbids hand-rolled quotes; `marketState` recovers the curve position from stored reserves alone — `deposit_liquidity` leaves `lastAccrualTs` stale, which understated quotes after a standalone deposit (fixed 2026-12-02; regression tests in `tests/quotes.test.ts`) |
 | R8 | `ix.swap` needs BOTH YES and NO ATAs | `AccountNotInitialized (3012)` | Use `send.swap` (auto-creates ATAs); if `ix.*` is ever used, prepend idempotent ATA creation for both |
-| R9 | Resolution is manual, creator-controlled; no oracle; no external audit | A market can resolve arbitrarily; users may over-trust outcomes | Disclosed in-app (market detail + footer/about) and in submission limitations; demo uses short-duration markets the builder resolves transparently |
+| R9 | Resolution is manual, creator-controlled on pre-existing PREDICT markets; no oracle in the protocol; no external audit | A creator-resolved market can resolve arbitrarily; users may over-trust outcomes | Disclosed in-app (market detail + footer/about, incl. per-market badge) and in submission limitations; markets MirrorMarkets creates settle by Pyth oracle price instead; demo uses short-duration markets the builder resolves transparently |
 | R10 | Devnet holds ~46 expired test markets | Discover page polluted with dead markets | Filter `endTs > now && !resolved` for Active; separate Recently Resolved list; `fetchAllMarkets(443)` for current layout only |
 | R11 | Market names 1..64 bytes; durations >300 s (≥360 s with clock-skew margin — 300 s fails on-chain with InvalidDuration 6012, probed 2026-12-02); vault commit ≥60 s | Creation failures | Client-side validation before `createMarket`; server validates again |
 | R12 | Burner key lives in `localStorage` | Anyone with DevTools access can take the play funds | Devnet-only by design; banner states it; never use the pattern for real funds; `reset()` available |
@@ -815,9 +824,11 @@ create policy "claims read" on public.claims for select using (true);
 > **Devnet demo — play money only.** All balances are mock USDC (mUSDC) on Solana
 > Devnet. They have no monetary value and can never be withdrawn or converted.
 >
-> **Resolution is creator-controlled.** Markets on PREDICT are resolved manually by
-> their creator (or designated resolver). There is no oracle and no dispute process
-> in this demo.
+> **Resolution depends on the market.** Markets created here through
+> /create-oracle settle by Pyth Network oracle price and no one can change the
+> outcome; other PREDICT markets listed in Discover are resolved manually by
+> their creator (or designated resolver) — check the badge on each market.
+> There is no dispute process in this demo.
 >
 > **No external audit.** The PREDICT protocol documentation currently identifies the
 > absence of an external audit. MirrorMarkets itself has not been audited. Do not use

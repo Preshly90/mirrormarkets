@@ -57,10 +57,11 @@ switch from the WalletBar.
   curve is the normal-CDF price function, liquidity decays with time, and resolution
   is first-class program state (`winningSide`) with a 1:1 claim.
 
-Honest trade-offs: resolution is creator-controlled (no oracle), and the protocol
-has no external audit yet — both disclosed in-app and below. The 2% swap fee is
+Honest trade-offs: pre-existing PREDICT markets resolve at their creator's
+discretion (markets created here settle by Pyth oracle price instead), and the
+protocol has no external audit yet — both disclosed in-app and below. The 2% swap fee is
 higher than a typical CP-AMM swap. For a Devnet social product these trade-offs are
-acceptable; for mainnet they would need an oracle and an audit first.
+acceptable; for mainnet they would need an audit first.
 Full comparison: `ARCHITECTURE.md` §1.8.
 
 ## Real traction (on-chain only — no projections)
@@ -116,8 +117,11 @@ signature on-chain (`src/lib/predict/verify.ts`); copy events are idempotent
 
 - **Devnet demo — play money only.** All balances are mUSDC on Solana Devnet. They
   have no monetary value and can never be withdrawn or converted.
-- **Resolution is creator-controlled.** Markets on PREDICT are resolved manually by
-  their creator (or designated resolver). There is no oracle and no dispute process.
+- **Resolution depends on the market.** Markets created here through /create-oracle
+  settle by Pyth Network oracle price and no one can change the outcome; other
+  PREDICT markets listed in Discover are resolved manually by their creator
+  (or designated resolver) — check the badge on each market. There is no dispute
+  process in this demo.
 - **No external audit.** The PREDICT protocol documentation currently identifies the
   absence of an external audit. MirrorMarkets itself has not been audited. Do not use
   it with real funds. This application is a hackathon demonstration on Devnet only
@@ -128,9 +132,12 @@ signature on-chain (`src/lib/predict/verify.ts`); copy events are idempotent
 Everything in this repo is new, built 2–8 Dec 2026 for the Solana Perps and
 Prediction Markets hackathon (solo entry, London Precious / Preshly90). Open-source
 components used and disclosed: PREDICT pm-AMM program + `@pm-amm/sdk`, Solana
-web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed — the
-app integrates with PREDICT's already-deployed program via the SDK (see
-`ARCHITECTURE.md` §1.7 for why).
+web3.js, Supabase, Next.js, Tailwind. A custom Solana program was deployed for
+this hackathon: the MirrorMarkets settlement wrapper (Anchor, Devnet program
+`CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`), which creates pm-AMM markets
+with its PDA as authority and settles them by Pyth price via CPI into the
+deployed PREDICT program's `resolve_market` (see `ARCHITECTURE.md` §1.7 and
+`docs/ORACLE_SETTLEMENT_ARCHITECTURE.md`).
 
 ## Docs
 

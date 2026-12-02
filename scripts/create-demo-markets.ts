@@ -7,6 +7,9 @@
  * Prints each marketId, PDA and signature with Solscan links, and appends
  * them to docs/TRACTION.md.
  *
+ * Dev-only seeding for demo trading liquidity; the app offers only
+ * /create-oracle for creation.
+ *
  * Usage: npx tsx scripts/create-demo-markets.ts
  */
 import { fundBurner, createBurnerClient, getBalances } from "../src/lib/predict/burner";

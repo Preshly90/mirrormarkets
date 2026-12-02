@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils/cn";
 
 export const DISCLOSURE_TEXT = [
   "Devnet demo — play money only. All balances are mock USDC (mUSDC) on Solana Devnet. They have no monetary value and can never be withdrawn or converted.",
-  "Resolution is creator-controlled. Markets on PREDICT are resolved manually by their creator (or designated resolver). There is no oracle and no dispute process in this demo.",
+  "Resolution depends on the market: markets created here through /create-oracle settle by Pyth Network oracle price and no one can change the outcome; other PREDICT markets listed in Discover are resolved manually by their creator (or designated resolver) — check the badge on each market. There is no dispute process in this demo.",
   "No external audit. The PREDICT protocol documentation currently identifies the absence of an external audit. MirrorMarkets itself has not been audited. Do not use it with real funds. This application is a hackathon demonstration on Devnet only and is not mainnet-ready.",
 ] as const;
 

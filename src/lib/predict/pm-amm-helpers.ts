@@ -2,13 +2,28 @@
  * pm-AMM market helpers: current state, exact swap quotes in all 6 directions,
  * and batched market reads. Copy this file into your project.
  *
- * Why it exists: on-chain reserves are stored as of `lastAccrualTs`, and every
- * swap first accrues (liquidity decays as L_eff = L_0·√(T−t)). Quoting the
- * stored reserves against today's L_eff over-promises output by a few % on a
- * market that hasn't traded for a while, so a tight `minOutput` fails with
- * `SlippageExceeded (6007)`. `marketState()` rescales the reserves to `now`
- * the way the program does, and `quoteSwap()` reproduces the program's swap
- * math, fee included.
+ * Why it exists: on-chain reserves are stored as of the market's last write,
+ * and every swap first accrues (liquidity decays as L_eff = L_0·√(T−t)).
+ * Quoting the stored reserves against today's L_eff over-promises output by
+ * a few % on a market that hasn't traded for a while, so a tight `minOutput`
+ * fails with `SlippageExceeded (6007)`. `marketState()` rescales the reserves
+ * to `now` the way the program does, and `quoteSwap()` reproduces the
+ * program's swap math, fee included.
+ *
+ * DO NOT rescale from `lastAccrualTs`. Verified on devnet 2026-12-02:
+ * `deposit_liquidity` writes the new reserves but leaves `lastAccrualTs` at
+ * the creation time (three live markets with a standalone deposit 1s after
+ * creation still read `lastAccrualTs == startTs`). Rescaling by
+ * L_eff(now)/L_eff(lastAccrualTs) therefore shrinks the reserves a second
+ * time whenever create and seed are separate transactions — on the oracle
+ * markets (126s create→seed gap) it understated a 5 mUSDC YES quote as
+ * 5,515,492 against a verified on-chain fill of 8,611,197. Instead,
+ * `marketState()` recovers the curve position `u` from the stored reserves
+ * alone (u/base(u) = (y−x)/y, strictly increasing, so invertible by
+ * bisection) and re-derives the reserve LEVELS at today's L_eff. Stored
+ * reserves are always on the curve, so this is exact for every real market
+ * state — and identical to the lastAccrualTs rescale whenever that field
+ * happens to be fresh (bundled create+seed, post-swap states).
  *
  * Deps: @pm-amm/sdk (math only), @solana/web3.js
  */
@@ -41,12 +56,31 @@ export function marketState(m: MarketAccount, now = nowSecs()): MarketState {
   const lZero = i80f48ToNumber(m.lZero);
   const secondsLeft = Math.max(endTs - now, 0);
   const lEff = lZero * Math.sqrt(Math.max(endTs - now, 1));
-  const lLast = lZero * Math.sqrt(Math.max(endTs - m.lastAccrualTs.toNumber(), 1));
-  const scale = lLast > 0 ? lEff / lLast : 0;
-  const x = i80f48ToNumber(m.reserveYes) * scale;
-  const y = i80f48ToNumber(m.reserveNo) * scale;
+  const xStored = i80f48ToNumber(m.reserveYes);
+  const yStored = i80f48ToNumber(m.reserveNo);
   const winner = m.winningSide === 1 ? "yes" : m.winningSide === 2 ? "no" : null;
-  const price = winner ? (winner === "yes" ? 1 : 0) : lEff > 0 ? capitalPhi((y - x) / lEff) : 0.5;
+  // Current reserves, recovered from the stored reserves WITHOUT
+  // lastAccrualTs (see the header: a standalone deposit leaves that field
+  // at the creation time while the reserves are current-as-of-deposit, so
+  // rescaling from it double-discounts). On the curve
+  // x = L·(base(u)−u), y = L·base(u), so u/base(u) = (y−x)/y — and
+  // u/base(u) is strictly increasing (derivative φ(u)/base(u)² > 0), so `u`
+  // is uniquely determined by the stored reserves alone. Re-derive the
+  // LEVELS at today's L_eff; the price Φ(u) is unchanged by the rescale.
+  let x = 0;
+  let y = 0;
+  let u = 0;
+  let onCurve = false;
+  if (xStored > 0 && yStored > 0 && lEff > 0) {
+    u = solveCurveU((yStored - xStored) / yStored);
+    const b = base(u);
+    if (b > 0) {
+      x = Math.max(0, lEff * (b - u));
+      y = Math.max(0, lEff * b);
+      onCurve = true;
+    }
+  }
+  const price = winner ? (winner === "yes" ? 1 : 0) : onCurve ? capitalPhi(u) : 0.5;
   return {
     x,
     y,
@@ -71,6 +105,25 @@ function solveU(f: (u: number) => number, target: number, increasing: boolean): 
     const mid = (lo + hi) / 2;
     const v = f(mid);
     if (increasing ? v < target : v > target) lo = mid;
+    else hi = mid;
+  }
+  return (lo + hi) / 2;
+}
+
+/**
+ * Invert g(u) = u/base(u) by bisection. g is strictly increasing
+ * (derivative φ(u)/base(u)² > 0), g(−10) ≈ −1e25, g(10) ≈ 1 — far wider
+ * than any real reserve ratio — so a 60-iteration bisection on [−10, 10]
+ * pins `u` to ~1e-17. Deliberately tighter than solveU: marketState runs
+ * once per listed market per poll, and 200 iterations there would be pure
+ * waste.
+ */
+function solveCurveU(r: number): number {
+  let lo = -10;
+  let hi = 10;
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2;
+    if (mid / base(mid) < r) lo = mid;
     else hi = mid;
   }
   return (lo + hi) / 2;

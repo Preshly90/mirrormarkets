@@ -3,6 +3,7 @@
 **Date:** 2026-12-02 (research conducted ~03:30–03:45 WAT)
 **Scope:** Can Pyth Network oracle settlement replace creator-controlled resolution for MirrorMarkets' PREDICT pm-AMM markets, and if so, by extension or by fork?
 **Status:** Research only. No code was changed, nothing was deployed, no wallet signed anything.
+**Update 2026-12-02 ~09:10 WAT:** the wrapper was built, deployed (program `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`) and verified end to end on Devnet — two oracle markets settled live (see `docs/TRACTION.md`). Per the user's 2026-12-02 requirement the app offers oracle-settled creation only (there was never a plain create path in the UI); the "alongside the existing creator-resolved flow — do not remove it" guidance in §8 and the schedule section is superseded for the app's offered creation flow. Seeded demo markets in `scripts/` remain dev-only seeding for trading liquidity, not an in-app path.
 **Caveat:** The MirrorMarkets repo is under active modification by a parallel QA-fix batch while this report was written; file contents cited here are as read on 2026-12-02 ~03:30–03:45 WAT. Re-verify line references before building.
 
 ---

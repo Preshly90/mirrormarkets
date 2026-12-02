@@ -2,8 +2,9 @@
 
 > Every number here comes from a real on-chain result on Solana Devnet.
 > No projected numbers are ever listed. All amounts are mock USDC (mUSDC),
-> which has no monetary value. Devnet-only play money; creator-controlled
-> resolution; no external audit.
+> which has no monetary value. Devnet-only play money; oracle-settled for markets
+> MirrorMarkets creates, creator-controlled for pre-existing PREDICT markets;
+> no external audit.
 
 ## Summary (as of 2026-12-02 ~01:24 WAT — after the first on-chain rehearsal)
 

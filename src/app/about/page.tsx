@@ -36,7 +36,8 @@ export default function AboutPage() {
           purpose-built for binary outcomes: the price curve is the normal-CDF price
           function, and resolution is a first-class program state with a 1:1 claim on
           winning tokens. The trade-offs are honest: a 2% swap fee on the USDC leg,
-          creator-controlled resolution with no oracle, and no external audit yet.
+          creator-controlled resolution on pre-existing PREDICT markets (markets
+          created here settle by Pyth oracle price instead), and no external audit yet.
         </p>
       </section>
 
@@ -82,9 +83,10 @@ export default function AboutPage() {
             real funds.
           </li>
           <li>
-            <strong className="text-slate-100">Creator-controlled resolution.</strong> Markets
-            are resolved manually by their creator. There is no oracle and no dispute
-            process.
+            <strong className="text-slate-100">Resolution depends on the market.</strong> Markets
+            created here through /create-oracle settle by Pyth Network oracle price
+            and no one can change the outcome; other PREDICT markets are resolved
+            manually by their creator. There is no dispute process.
           </li>
           <li>
             <strong className="text-slate-100">No external audit.</strong> The PREDICT

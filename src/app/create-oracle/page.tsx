@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * Create an oracle-settled market — new flow alongside the existing
- * creator-resolved flow (demo markets are still created by
- * scripts/create-demo-markets.ts; this page does not remove or change that).
+ * Create an oracle-settled market — the only market-creation flow offered by
+ * the app. Demo/seed markets are created off-app by
+ * scripts/create-demo-markets.ts for trading liquidity only; they are not an
+ * in-app creation path.
  *
  * The market is created through the mirrormarkets_settlement wrapper, which
  * becomes the pm-AMM market authority and settles by Pyth price — the creator
