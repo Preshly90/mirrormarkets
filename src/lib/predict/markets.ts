@@ -67,10 +67,29 @@ function toView(pda: PublicKey, account: MarketAccount): MarketView {
  * List all current-layout markets in ONE batched RPC call, then derive status.
  * `fetchAllMarkets(443)` filters to the current Market account layout (443 bytes);
  * devnet also holds ~46 expired test markets, which land in `expired`/`resolved`.
+ *
+ * Resilience: some devnet markets carry random u64 marketIds above
+ * Number.MAX_SAFE_INTEGER (found 2026-12-02: 195 of 2,576 fetched markets).
+ * Their BN.toNumber() throws "Number can only safely store up to 53 bits",
+ * which used to kill the whole listing — and with it the landing page and
+ * POST /api/markets/sync. Each market converts on its own now: an
+ * unconvertible market is skipped (logged with its PDA and raw marketId)
+ * and the rest still list. Our own markets use safe IDs, so the demo is
+ * unaffected; the DB's `market_id bigint` couldn't hold the skipped IDs
+ * either (max 9.22e18 < some u64 IDs).
  */
 export async function listMarkets(client: PmAmmClient): Promise<MarketView[]> {
   const all = await client.fetchAllMarkets(443);
-  const views = all.map(({ publicKey, account }) => toView(publicKey, account));
+  const views: MarketView[] = [];
+  for (const { publicKey, account } of all) {
+    try {
+      views.push(toView(publicKey, account));
+    } catch (e) {
+      console.warn(
+        `[listMarkets] skipping market ${publicKey.toBase58()} (marketId ${account.marketId.toString()}): ${(e as Error).message}`,
+      );
+    }
+  }
   // Active first (soonest expiry), then expired, then resolved.
   const rank = (v: MarketView) => (v.status === "active" ? 0 : v.status === "expired" ? 1 : 2);
   return views.sort((a, b) => rank(a) - rank(b) || a.endTs - b.endTs);
