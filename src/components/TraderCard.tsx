@@ -2,7 +2,32 @@
 
 import Link from "next/link";
 import { useTraderStats } from "@/hooks/useTraderStats";
+import { useAnimatedNumber, usePrevious } from "@/hooks/useAnimatedNumber";
+import { directionOf, type Direction } from "@/lib/animation";
 import { formatMusdc } from "@/lib/utils/format";import { AccountLink } from "@/components/TxLink";
+
+/**
+ * DirectionMark — a rise/fall glyph derived ONLY from the previous verified
+ * reading of the same figure (usePrevious). No previous reading, no arrow:
+ * a trend is never invented from a single value. Equal values show nothing.
+ */
+function DirectionMark({ direction, label }: { direction: Direction; label: string }) {
+  if (direction === "up") {
+    return (
+      <span className="ml-1 text-xs text-green-400" title={`${label} rose since the last refresh`} aria-label={`${label} rose`}>
+        ▲
+      </span>
+    );
+  }
+  if (direction === "down") {
+    return (
+      <span className="ml-1 text-xs text-red-400" title={`${label} fell since the last refresh`} aria-label={`${label} fell`}>
+        ▼
+      </span>
+    );
+  }
+  return null;
+}
 
 export interface TraderCardData {
   address: string | null;
@@ -22,9 +47,19 @@ export interface TraderCardData {
 export function TraderCard({ trader }: { trader: TraderCardData }) {
   const { stats, loading } = useTraderStats(trader.address);
 
+  // Animated figures: ease to the new verified value on refresh; jump
+  // straight there under reduced motion. Direction arrows compare against
+  // the previous render's verified value only — never fabricated.
+  const animatedPnl = useAnimatedNumber(stats?.realizedPnlMicro ?? 0);
+  const animatedAccuracyBps = useAnimatedNumber(stats?.accuracyBps ?? 0);
+  const prevPnl = usePrevious(stats?.realizedPnlMicro);
+  const prevAccuracyBps = usePrevious(stats?.accuracyBps);
+  const pnlDirection = directionOf(prevPnl, stats?.realizedPnlMicro ?? 0);
+  const accuracyDirection = directionOf(prevAccuracyBps, stats?.accuracyBps ?? 0);
+
   const accuracy =
     stats?.accuracyBps !== null && stats?.accuracyBps !== undefined
-      ? `${(stats.accuracyBps / 100).toFixed(1)}%`
+      ? `${(animatedAccuracyBps / 100).toFixed(1)}%`
       : null;
 
   const initial = (trader.label.trim().charAt(0) || "T").toUpperCase();
@@ -72,12 +107,14 @@ export function TraderCard({ trader }: { trader: TraderCardData }) {
             <dd className="tabular mt-0.5 font-semibold text-slate-100">
               {accuracy ?? "—"}
               {stats.resolvedCount < 5 ? "*" : ""}
+              <DirectionMark direction={accuracyDirection} label="Accuracy" />
             </dd>
           </div>
           <div className="rounded-lg bg-[#0A1128] px-2 py-2.5">
             <dt className="text-[11px] uppercase tracking-wide text-slate-500">Realized P&amp;L</dt>
             <dd className="tabular mt-0.5 font-semibold text-slate-100">
-              {formatMusdc(stats.realizedPnlMicro)}
+              {formatMusdc(animatedPnl)}
+              <DirectionMark direction={pnlDirection} label="Realized P&L" />
             </dd>
           </div>
           <div className="rounded-lg bg-[#0A1128] px-2 py-2.5">
@@ -109,7 +146,7 @@ export function TraderCard({ trader }: { trader: TraderCardData }) {
 
   if (trader.href) {
     return (
-      <Link href={trader.href} className="block">
+      <Link href={trader.href} className="block transition-transform duration-150 active:scale-[0.99]">
         {inner}
       </Link>
     );

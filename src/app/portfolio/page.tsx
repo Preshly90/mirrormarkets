@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/components/WalletProvider";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useAnimatedNumber } from "@/hooks/useAnimatedNumber";
 import { getSiwsToken } from "@/hooks/useAuth";
 import { StatCard } from "@/components/StatCard";
 import { EmptyState } from "@/components/EmptyState";
@@ -109,6 +110,8 @@ export default function PortfolioPage() {
 
   const totalExposureMicro = positions.reduce((sum, p) => sum + p.costBasis, 0);
   const realizedPnlMicro = positions.reduce((sum, p) => sum + p.realizedPnl, 0);
+  // Eases to the new value when the index refreshes; reduced motion jumps.
+  const animatedRealizedPnl = useAnimatedNumber(realizedPnlMicro);
   // Unrealized P&L is mark-to-market at the current YES/NO price. Without the
   // indexer there are no cost-basis records, so it is honestly "not available".
   const copiedTrades = trades.filter((t) => t.isCopy);
@@ -259,7 +262,7 @@ export default function PortfolioPage() {
         />
         <StatCard
           label="Realized P&L"
-          value={positions.length > 0 ? formatMusdc(realizedPnlMicro) : "—"}
+          value={positions.length > 0 ? formatMusdc(animatedRealizedPnl) : "—"}
           tone={realizedPnlMicro > 0 ? "good" : realizedPnlMicro < 0 ? "bad" : "default"}
           sub={
             positions.length > 0
@@ -273,7 +276,7 @@ export default function PortfolioPage() {
         <button
           type="button"
           onClick={() => void refresh()}
-          className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 transition-all duration-150 hover:border-green-400/50 hover:text-green-300 active:scale-95"
         >
           Refresh balances
         </button>
@@ -385,7 +388,7 @@ export default function PortfolioPage() {
                               disabled={!client || !publicKey || claiming}
                               onClick={() => void claim(p)}
                               title="Burns all your YES and NO tokens in this market and pays 1 mUSDC per winning token"
-                              className="rounded-md bg-green-500 px-3 py-1.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                              className="rounded-md bg-green-500 px-3 py-1.5 font-semibold text-white transition-all duration-150 disabled:opacity-50 hover:bg-green-600 active:scale-95"
                             >
                               {state?.phase === "signing"
                                 ? "Waiting for your signature…"

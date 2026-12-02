@@ -50,6 +50,102 @@ textarea {
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- Animated interface (transform/opacity only — no layout thrash) ---- */
+
+/* Feed entry: new trades slide in from below and fade in. */
+@keyframes mm-feed-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mm-feed-enter {
+  animation: mm-feed-in 300ms ease-out both;
+}
+
+/* Market ticker: seamless marquee; the track holds two copies of the list
+ * and loops translateX 0 -> -50%. Duration is set inline per item count. */
+@keyframes mm-ticker-scroll {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.mm-ticker-track {
+  animation: mm-ticker-scroll 40s linear infinite;
+  will-change: transform;
+}
+
+/* Trade-success check: circle pops in, checkmark draws itself. */
+@keyframes mm-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mm-check-pop {
+  animation: mm-check-pop 350ms ease-out both;
+}
+
+@keyframes mm-check-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.mm-check-draw {
+  stroke-dasharray: 24;
+  animation: mm-check-draw 300ms ease-out 120ms both;
+}
+
+/* Neutral "updated" pulse — used where a figure changed but no honest
+ * up/down direction exists (never a fake trend arrow). */
+@keyframes mm-updated-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(74, 222, 128, 0);
+  }
+}
+
+.mm-updated-pulse {
+  animation: mm-updated-pulse 400ms ease-out both;
+}
+
+/* Respect reduced motion everywhere: all mm-* motion becomes instant. */
+@media (prefers-reduced-motion: reduce) {
+  .mm-feed-enter,
+  .mm-ticker-track,
+  .mm-check-pop,
+  .mm-check-draw,
+  .mm-updated-pulse {
+    animation: none !important;
+  }
+  .mm-check-draw {
+    stroke-dashoffset: 0;
+  }
+}
+
 /* Solana wallet-adapter Connect button + modal — match the dark theme.
  * Doubled-class selectors outrank the adapter's own single-class rules
  * regardless of stylesheet order. The header button is a filled green

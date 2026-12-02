@@ -9,6 +9,7 @@ import { DEMO_WALLETS } from "@/lib/wallet/demo-wallets";
 import { MarketCard } from "@/components/MarketCard";
 import { TraderCard } from "@/components/TraderCard";
 import { FeedList } from "@/components/FeedList";
+import { MarketTicker } from "@/components/MarketTicker";
 import { FollowBand } from "@/components/FollowBand";
 import { FOLLOW_CTA } from "@/lib/follow/cta";
 import { EmptyState } from "@/components/EmptyState";
@@ -105,6 +106,9 @@ export default function Home() {
           </p>
         )}
       </section>
+
+      {/* Live market ticker */}
+      <MarketTicker markets={markets} />
 
       {/* Follow top traders — hero-level band, directly under the hero */}
       <FollowBand />

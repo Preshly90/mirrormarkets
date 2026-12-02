@@ -3,6 +3,7 @@
 import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTraderStats } from "@/hooks/useTraderStats";
+import { useAnimatedNumber } from "@/hooks/useAnimatedNumber";
 import { useAuth, getSiwsToken } from "@/hooks/useAuth";
 import { useFeed } from "@/hooks/useFeed";
 import { useWallet } from "@/components/WalletProvider";
@@ -119,9 +120,12 @@ export default function TraderProfilePage({
     stats?.accuracyBps !== null && stats?.accuracyBps !== undefined
       ? `${(stats.accuracyBps / 100).toFixed(1)}%`
       : "—";
+  // PnL/ROI ease to the new verified value on refresh; reduced motion jumps.
+  const animatedPnl = useAnimatedNumber(stats?.realizedPnlMicro ?? 0);
+  const animatedRoiBps = useAnimatedNumber(stats?.roiBps ?? 0);
   const roi =
     stats?.roiBps !== null && stats?.roiBps !== undefined
-      ? `${(stats.roiBps / 100).toFixed(1)}%`
+      ? `${(animatedRoiBps / 100).toFixed(1)}%`
       : "—";
 
   return (
@@ -170,13 +174,13 @@ export default function TraderProfilePage({
                   type="button"
                   onClick={() => void toggleFollow()}
                   disabled={followBusy || ownProfile}
-                  className="min-h-[44px] rounded-lg bg-green-500 px-5 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                  className="min-h-[44px] rounded-lg bg-green-500 px-5 py-2.5 font-semibold text-white transition-all duration-150 disabled:opacity-50 hover:bg-green-600 active:scale-[0.98]"
                 >
                   {ownProfile ? "This is you" : following ? "Unfollow" : "Follow"}
                 </button>
                 <Link
                   href={`/copy?leader=${address}`}
-                  className="min-h-[44px] rounded-lg border border-green-400/40 px-5 py-2.5 text-center font-semibold text-green-300 hover:bg-green-400/10"
+                  className="min-h-[44px] rounded-lg border border-green-400/40 px-5 py-2.5 text-center font-semibold text-green-300 transition-all duration-150 hover:bg-green-400/10 active:scale-[0.98]"
                 >
                   Copy Trader
                 </Link>
@@ -196,7 +200,7 @@ export default function TraderProfilePage({
                   type="button"
                   onClick={() => void signIn()}
                   disabled={signingIn}
-                  className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 disabled:opacity-50 hover:border-green-400/50"
+                  className="rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 transition-all duration-150 disabled:opacity-50 hover:border-green-400/50 active:scale-95"
                 >
                   {signingIn ? "Signing in…" : "Sign in with wallet (SIWS)"}
                 </button>
@@ -206,7 +210,7 @@ export default function TraderProfilePage({
               <button
                 type="button"
                 onClick={signOut}
-                className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-red-400/50"
+                className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 transition-all duration-150 hover:border-red-400/50 active:scale-95"
               >
                 Sign out
               </button>
@@ -248,7 +252,7 @@ export default function TraderProfilePage({
             />
             <StatCard
               label="Realized P&L"
-              value={formatMusdc(stats.realizedPnlMicro)}
+              value={formatMusdc(animatedPnl)}
               tone={stats.realizedPnlMicro > 0 ? "good" : stats.realizedPnlMicro < 0 ? "bad" : "default"}
             />
             <StatCard label="ROI" value={roi} sub="Realized P&L ÷ total staked" />

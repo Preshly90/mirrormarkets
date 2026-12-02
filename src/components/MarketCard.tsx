@@ -5,6 +5,7 @@ import type { MarketView } from "@/lib/predict/markets";
 import { formatMusdc, formatPrice, formatTimeLeft } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 import { ResolutionBadge } from "@/components/OracleBadge";
+import { useAnimatedNumber } from "@/hooks/useAnimatedNumber";
 
 function statusBadge(status: MarketView["status"]) {
   if (status === "active")
@@ -15,7 +16,11 @@ function statusBadge(status: MarketView["status"]) {
 }
 
 export function MarketCard({ market, isOracle = false }: { market: MarketView; isOracle?: boolean }) {
-  const noPrice = 1 - market.yesPrice;
+  // The displayed probability eases to the new value on every 15s refresh
+  // instead of jumping; the bar and both numbers share it so they stay
+  // in sync. Reduced motion jumps straight to the value.
+  const animatedYes = useAnimatedNumber(market.yesPrice);
+  const noPrice = 1 - animatedYes;
   const secondsLeft = market.endTs - Math.floor(Date.now() / 1000);
   return (
     <Link
@@ -42,7 +47,7 @@ export function MarketCard({ market, isOracle = false }: { market: MarketView; i
         <div>
           <p className="text-[11px] font-medium uppercase tracking-wide text-slate-500">YES</p>
           <p className="tabular mt-0.5 text-2xl font-bold text-green-400">
-            {formatPrice(market.yesPrice)}
+            {formatPrice(animatedYes)}
           </p>
         </div>
         <div className="text-right">
@@ -53,9 +58,14 @@ export function MarketCard({ market, isOracle = false }: { market: MarketView; i
         </div>
       </div>
 
-      {/* Probability bar: YES share in green, NO share in red */}
+      {/* Probability bar: YES share in green, NO share in red. Width eases
+          to the new value (transform-free, but a single width transition on
+          a 2.5px bar is cheap and is the only honest way to animate it). */}
       <div className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-slate-700/60">
-        <div className="bg-green-500" style={{ width: `${market.yesPrice * 100}%` }} />
+        <div
+          className="bg-green-500 transition-[width] duration-300 ease-out"
+          style={{ width: `${animatedYes * 100}%` }}
+        />
         <div className="flex-1 bg-red-500/80" />
       </div>
 

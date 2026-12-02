@@ -202,7 +202,21 @@ export function TradeTicket({ market }: { market: MarketView }) {
   if (phase === "done" && signature && executedQuote) {
     return (
       <div className="rounded-2xl border border-green-400/40 bg-green-400/5 p-5 sm:p-6">
-        <h2 className="text-lg font-semibold text-green-300">Trade confirmed on-chain ✓</h2>
+        <div className="flex items-center gap-3">
+          <span aria-hidden className="mm-check-pop flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-green-400/50 bg-green-400/15">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="text-green-300">
+              <path
+                d="M7 12.5l2.5 2.5L17 8"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="mm-check-draw"
+              />
+            </svg>
+          </span>
+          <h2 className="text-lg font-semibold text-green-300">Trade confirmed on-chain ✓</h2>
+        </div>
         <dl className="mt-3 space-y-1 text-sm">
           <div className="flex justify-between gap-4">
             <dt className="text-slate-400">Bought</dt>
@@ -236,7 +250,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
             setExecutedQuote(null);
             setAmountInput("5");
           }}
-          className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          className="mt-4 rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 transition-all duration-150 hover:border-green-400/50 hover:text-green-300 active:scale-95"
         >
           Trade again
         </button>
@@ -253,7 +267,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
           type="button"
           onClick={() => setSide("yes")}
           className={cn(
-            "rounded-xl border px-4 py-3.5 text-left transition-colors",
+            "rounded-xl border px-4 py-3.5 text-left transition-all duration-150 active:scale-[0.98]",
             side === "yes"
               ? "border-green-400 bg-green-400/15 text-green-300"
               : "border-slate-500/30 text-slate-300 hover:border-green-400/50",
@@ -266,7 +280,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
           type="button"
           onClick={() => setSide("no")}
           className={cn(
-            "rounded-xl border px-4 py-3.5 text-left transition-colors",
+            "rounded-xl border px-4 py-3.5 text-left transition-all duration-150 active:scale-[0.98]",
             side === "no"
               ? "border-red-400 bg-red-400/15 text-red-300"
               : "border-slate-500/30 text-slate-300 hover:border-red-400/50",
@@ -297,7 +311,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
         <button
           type="button"
           onClick={() => setAmountInput(String(Math.floor(balances.usdc * 100) / 100))}
-          className="shrink-0 rounded-lg border border-slate-500/30 px-3 py-2.5 text-xs text-slate-200 hover:border-green-400/50"
+          className="shrink-0 rounded-lg border border-slate-500/30 px-3 py-2.5 text-xs text-slate-200 transition-all duration-150 hover:border-green-400/50 active:scale-95"
         >
           MAX
         </button>
@@ -378,19 +392,22 @@ export function TradeTicket({ market }: { market: MarketView }) {
               type="button"
               disabled={busy}
               onClick={() => void execute()}
-              className="rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+              className="rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white transition-all duration-150 disabled:opacity-50 hover:bg-green-600 active:scale-95"
             >
-              {phase === "signing"
-                ? "Waiting for signature…"
-                : phase === "verifying"
-                  ? "Verifying on-chain…"
-                  : "Sign & swap"}
+              {phase === "signing" || phase === "verifying" ? (
+                <span className="inline-flex items-center gap-2">
+                  <span aria-hidden className="h-2 w-2 rounded-full bg-white/90 animate-pulse motion-reduce:animate-none" />
+                  {phase === "signing" ? "Waiting for signature…" : "Verifying on-chain…"}
+                </span>
+              ) : (
+                "Sign & swap"
+              )}
             </button>
             <button
               type="button"
               disabled={busy}
               onClick={() => setPhase("idle")}
-              className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-slate-200 disabled:opacity-50"
+              className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-slate-200 transition-all duration-150 disabled:opacity-50 active:scale-95"
             >
               Cancel
             </button>
@@ -401,7 +418,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
           type="button"
           disabled={!quote || insufficient || busy}
           onClick={() => setPhase("review")}
-          className="mt-4 min-h-[48px] w-full rounded-lg bg-green-500 px-4 py-3 font-semibold text-white shadow-lg shadow-green-500/20 disabled:opacity-50 hover:bg-green-600"
+          className="mt-4 min-h-[48px] w-full rounded-lg bg-green-500 px-4 py-3 font-semibold text-white shadow-lg shadow-green-500/20 transition-all duration-150 disabled:opacity-50 hover:bg-green-600 active:scale-[0.99]"
         >
           Review {side.toUpperCase()} trade
         </button>
