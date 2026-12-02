@@ -149,3 +149,52 @@ realized profit.
 - Volume transacted (mUSDC): `TODO`
 - Markets created for the demo: `TODO`
 - See also: `docs/TRACTION.md` (real signatures only, no projections).
+
+---
+
+## Verification run — 2026-12-02 ~03:57–03:59 WAT (browser, read-only, no tx signed)
+
+Walked all 10 steps live on https://mirrormarkets.vercel.app. Result: **7 pass,
+1 partial, 2 blocked. The demo as written is NOT executable end-to-end in the
+browser** — see the two blockers below. The on-chain copy flow itself is already
+proven separately (devnet round item 4 PASS: 1 follower trade + 1 executed event
+on market #49009518221096).
+
+| Step | Result | Note |
+|---|---|---|
+| 1 Landing | PASS | Brand, tagline, trending markets, featured traders, Try Demo all present |
+| 2 Try Demo | PASS | Burner KtsALH…Nozsz7, 2,000 mUSDC, 0.0000 SOL, "Ready" |
+| 3 Trader A profile | PASS | A: 0.53 mUSDC P&L, ROI 1.8%, 6 trades, 1/2 resolved, 6 activity rows with Solscan links |
+| 4 Follow | PASS | Button → Unfollow, count 0 → 1 |
+| 5 Copy settings | PASS | Preset exactly as specified (50% / 5 / 25 / Crypto / manual); "Saved to the server" |
+| 6 Leader trade | **BLOCKED** | See blocker 1 |
+| 7 Feed | PASS | A's recorded trades visible with Solscan links; blocked step-6 trade correctly absent |
+| 8 Copy trade | **BLOCKED** | No pending opportunity existed (step 6 never executed); see blocker 1 |
+| 9 Verify both trades | PARTIAL | B's profile shows 2 trades (0.64 mUSDC, 12.9%, 1/1) but the WalletBar "Trader B" is a different wallet, so Portfolio shows no history; no copied-vs-original labels anywhere |
+| 10 Portfolio | PASS | Burner portfolio renders honest empty states (2,000 mUSDC, 0 SOL, no positions) |
+
+**Blocker 1 — no demo wallet in the browser holds devnet SOL.** Step 6 (market
+"Sutli demo: SOL above $74 at 12-20 21:00 UTC?", id 124397612971206, quote 5 mUSDC →
+7.40 YES) failed at "Sign & swap" with, verbatim: "Your wallet has no SOL to pay
+the transaction fee. Solana charges a tiny SOL fee on every trade, and this demo
+wallet only holds play mUSDC — the faucet tops up mUSDC, not SOL. Get free devnet
+SOL for this wallet address, or switch to a pre-funded demo wallet (Trader A, B or
+C) and try again." The remedy in the message does not work: every wallet in the
+switcher also showed 0.0000 SOL. Step 8 follows from step 6 (no leader trade, no
+opportunity). **Until a browser wallet holds SOL, steps 6 and 8 cannot run.**
+
+**Blocker 2 — WalletBar demo wallets are NOT the profiled Trader A/B.** The
+WalletBar generates fresh per-browser keypairs under `mirror-demo-a/b/c`; in this
+run "Trader A" was CvMMJdMZvRg1dxjn1syXQda7z6D89wNXS3UepPYBXhCK (not the profiled
+2TLJmckm…) and "Trader B" was WAYtRG5APCbPbFpug5yUzDteE3GyhYT97JPY69YDk7W (not
+77ePZVv9…). So a trade made "as Trader A" in the browser would not attribute to
+the Trader A profile, and Portfolio for the switched wallet shows none of the
+recorded history (step 9 partial). The fixed addresses in
+`src/lib/wallet/demo-wallets.ts` are used for stats/display only.
+
+**What the demo needs before judges run it (decision for the user):** a way for a
+browser wallet to hold devnet SOL (e.g. a "top up SOL" path funded from the builder
+wallet, or documented manual faucet steps for the address shown), and a rewrite of
+this doc so the judge flow matches the real wallet model (per-browser demo wallets
+vs the profiled rehearsal wallets). Do not claim the 10-step demo is executable
+until both are resolved and the walkthrough passes end to end.

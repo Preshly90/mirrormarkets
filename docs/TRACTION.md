@@ -174,6 +174,23 @@ wallets (not throwaway wallets), so Trader A's public figures changed:
   10-step demo will create fresh markets and trades; do not delete the QA
   trades from the index to polish the numbers.
 
+## 10-step judge demo verification — 2026-12-02 ~03:57–03:59 WAT (browser)
+
+Walked all 10 steps live. **7 pass, 1 partial, 2 blocked — the demo as written
+is NOT executable end-to-end in the browser.** Steps 1–5, 7, 10 pass; step 9
+partial (B's profile shows 2 trades, but the WalletBar "Trader B" is a different
+wallet so Portfolio shows no history; no copied-vs-original labels anywhere).
+**Blocker 1:** no demo wallet in the browser holds devnet SOL — step 6 failed at
+"Sign & swap" with the exact 0-SOL error, and step 8 had no pending opportunity
+because step 6 never executed. The error's own remedy ("switch to a pre-funded
+demo wallet") does not work — every wallet in the switcher is 0 SOL.
+**Blocker 2:** WalletBar demo wallets are fresh per-browser keypairs, NOT the
+profiled rehearsal wallets (in this run "Trader A" was CvMMJdMZ…, not
+2TLJmckm…; "Trader B" was WAYtRG5…, not 77ePZVv9…), so browser trades would not
+attribute to the Trader A/B profiles. **Needs a user decision:** a SOL top-up
+path for browser wallets + a rewrite of JUDGE_DEMO.md to match the real wallet
+model. Full per-step record in docs/JUDGE_DEMO.md.
+
 ## QA audit devnet verification round — 2026-12-02 ~04:50 WAT
 
 All audit items 4–9 PASS live on devnet (scripts `scripts/audit-verify-round.ts` /
