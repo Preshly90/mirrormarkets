@@ -1,8 +1,14 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useAuth, getSiwsToken } from "@/hooks/useAuth";
+import {
+  buildCopySettingsPayload,
+  parseServerSettingsRow,
+  validLeaderAddress,
+} from "@/lib/copy/settings-sync";
 import { useCopyOpportunities, type CopyOpportunity } from "@/hooks/useCopyOpportunities";
 import { useWallet } from "@/components/WalletProvider";
 import { CopyModal } from "@/components/CopyModal";
@@ -52,7 +58,10 @@ function loadSettings(): CopySettings {
  * Manual approval only: an opportunity never executes without the follower
  * signing it in the CopyModal. Settings default to the demo preset
  * (50% / 5 mUSDC max per trade / 25 mUSDC max exposure / Crypto / manual).
- * Without Supabase configured, settings are stored locally in this browser
+ * Settings are saved to localStorage immediately and synced to the server
+ * (POST /api/copy/settings, SIWS session required) once a leader address is
+ * set — the server row is what creates copy opportunities when the leader
+ * trades. Without Supabase configured, settings stay local in this browser
  * and opportunities/history are unavailable — the page says so plainly.
  */
 function CopyPageInner() {
@@ -69,6 +78,20 @@ function CopyPageInner() {
     enabled: true,
   }));
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  const { authenticated, signIn, signingIn, error: authError } = useAuth();
+  const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "saved" | "error">("idle");
+  // Debounce the server write: sliders and typing fire save() on every change.
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Server settings are applied once per (follower, leader) pair — a late
+  // GET response must not clobber edits made after it was sent.
+  const appliedServerSettings = useRef<Set<string>>(new Set());
+
+  useEffect(
+    () => () => {
+      if (syncTimer.current) clearTimeout(syncTimer.current);
+    },
+    [],
+  );
   const [leader, setLeader] = useState(leaderParam ?? "");
   const [selected, setSelected] = useState<CopyOpportunity | null>(null);
   const [followerId, setFollowerId] = useState<string | null>(null);
@@ -99,6 +122,44 @@ function CopyPageInner() {
     setSettings(loadSettings());
   }, []);
 
+  // Load the server row for this (follower, leader) pair when one exists —
+  // the server is the source of truth once settings have been synced.
+  useEffect(() => {
+    if (!supabaseConfigured() || !publicKey) return;
+    const leaderAddr = validLeaderAddress(leader);
+    if (!leaderAddr) return;
+    const followerAddr = publicKey.toBase58();
+    const key = `${followerAddr}:${leaderAddr}`;
+    if (appliedServerSettings.current.has(key)) return;
+    let cancelled = false;
+    void fetch(
+      `/api/copy/settings?follower=${encodeURIComponent(followerAddr)}&leader=${encodeURIComponent(leaderAddr)}`,
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (cancelled || !body || !Array.isArray(body.settings) || body.settings.length === 0) {
+          return;
+        }
+        const parsed = parseServerSettingsRow(body.settings[0]);
+        if (!parsed) return;
+        appliedServerSettings.current.add(key);
+        setSettings(parsed);
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(parsed));
+        } catch {
+          /* ignore */
+        }
+        setSyncStatus("saved");
+        setSavedNote("Loaded your saved server settings for this leader.");
+      })
+      .catch(() => {
+        /* server read is best-effort; local settings stand */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, leader]);
+
   useEffect(() => {
     if (leaderParam) setLeader(leaderParam);
   }, [leaderParam]);
@@ -127,6 +188,56 @@ function CopyPageInner() {
       );
   }, [publicKey]);
 
+  /** POST the settings to the server. Local storage is the cache/fallback;
+   * the server row is what /api/trades/record reads to create copy
+   * opportunities when the leader trades. Returns true on a server save. */
+  const syncToServer = useCallback(
+    async (next: CopySettings, leaderAddr: string): Promise<boolean> => {
+      const followerAddr = publicKey?.toBase58();
+      if (!followerAddr) return false;
+      const token = getSiwsToken(followerAddr);
+      if (!token) {
+        setSyncStatus("error");
+        setSavedNote(
+          "Saved locally — sign in with your wallet to sync these settings to the server.",
+        );
+        return false;
+      }
+      setSyncStatus("syncing");
+      setSavedNote("Saving to server…");
+      try {
+        const res = await fetch("/api/copy/settings", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify(buildCopySettingsPayload(followerAddr, leaderAddr, next)),
+        });
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          setSyncStatus("error");
+          setSavedNote(
+            res.status === 401
+              ? "Saved locally — your sign-in expired. Sign in again with your wallet, then save."
+              : `Saved locally — the server rejected the settings: ${body.error ?? res.statusText}`,
+          );
+          return false;
+        }
+        setSyncStatus("saved");
+        setSavedNote(
+          "Saved to the server — when this leader trades, a copy opportunity will be created for you.",
+        );
+        return true;
+      } catch (e) {
+        setSyncStatus("error");
+        setSavedNote(`Saved locally — server sync failed: ${(e as Error).message}`);
+        return false;
+      }
+    },
+    [publicKey],
+  );
+
   function save(next: CopySettings) {
     setSettings(next);
     try {
@@ -134,11 +245,42 @@ function CopyPageInner() {
     } catch {
       /* ignore */
     }
-    setSavedNote(
-      supabaseConfigured()
-        ? "Saved locally in this browser. Server sync needs a signed-in Supabase session."
-        : "Saved locally in this browser. Server sync needs Supabase configured.",
-    );
+    if (!supabaseConfigured()) {
+      setSyncStatus("idle");
+      setSavedNote("Saved locally in this browser. Server sync needs Supabase configured.");
+      return;
+    }
+    const leaderAddr = validLeaderAddress(leader);
+    if (!leaderAddr) {
+      setSyncStatus("idle");
+      setSavedNote(
+        "Saved locally — enter a leader wallet address to sync these settings to the server.",
+      );
+      return;
+    }
+    if (!getSiwsToken(publicKey?.toBase58() ?? null)) {
+      setSyncStatus("idle");
+      setSavedNote(
+        "Saved locally — sign in with your wallet to sync these settings to the server.",
+      );
+      return;
+    }
+    // Local copy is already stored above; the server write is debounced.
+    setSyncStatus("syncing");
+    setSavedNote("Saving to server…");
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = setTimeout(() => void syncToServer(next, leaderAddr), 800);
+  }
+
+  /** Immediate server save (the "Save to server" button). */
+  function saveToServerNow() {
+    const leaderAddr = validLeaderAddress(leader);
+    if (!leaderAddr) {
+      setSavedNote("Enter a leader wallet address first — settings are stored per leader.");
+      return;
+    }
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    void syncToServer(settings, leaderAddr);
   }
 
   const selectedMarket = useMemo(
@@ -323,8 +465,42 @@ function CopyPageInner() {
           >
             Reset to demo preset (50% / 5 / 25 / Crypto / manual)
           </button>
-          {savedNote ? <span className="text-sm text-green-300">{savedNote}</span> : null}
+          {supabaseConfigured() ? (
+            <>
+              <button
+                type="button"
+                onClick={saveToServerNow}
+                disabled={!validLeaderAddress(leader) || syncStatus === "syncing"}
+                title={
+                  validLeaderAddress(leader)
+                    ? "Save these settings to the server for this leader"
+                    : "Enter a leader wallet address first"
+                }
+                className="rounded-md bg-green-500 px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+              >
+                {syncStatus === "syncing" ? "Saving…" : "Save to server"}
+              </button>
+              {!authenticated ? (
+                <button
+                  type="button"
+                  onClick={() => void signIn()}
+                  disabled={signingIn}
+                  className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 hover:border-green-400/50 disabled:opacity-50"
+                >
+                  {signingIn ? "Signing in…" : "Sign in with wallet"}
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {savedNote ? (
+            <span
+              className={syncStatus === "error" ? "text-sm text-amber-300" : "text-sm text-green-300"}
+            >
+              {savedNote}
+            </span>
+          ) : null}
         </div>
+        {authError ? <p className="mt-2 text-sm text-red-300">{authError}</p> : null}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
           <StatCard

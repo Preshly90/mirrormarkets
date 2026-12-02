@@ -8,6 +8,8 @@ import { StatCard } from "@/components/StatCard";
 import { EmptyState } from "@/components/EmptyState";
 import { TxLink } from "@/components/TxLink";
 import { formatHumanUsdc, formatMusdc } from "@/lib/utils/format";
+import { getConnection } from "@/lib/solana/connection";
+import { verifyTransaction } from "@/lib/predict/verify";
 import { getSupabase } from "@/lib/supabase/client";
 import { supabaseConfigured } from "@/lib/config";
 
@@ -39,12 +41,27 @@ interface TradeRow {
  * Supabase index of verified trades/positions. Without Supabase, positions and
  * history are honestly empty — never derived from invented data.
  */
+interface ClaimState {
+  phase: "signing" | "verifying" | "error";
+  error?: string;
+}
+
+interface ClaimedNow {
+  marketId: number;
+  side: string;
+  amountMicro: number;
+  signature: string;
+  recordNote?: string;
+}
+
 export default function PortfolioPage() {
-  const { publicKey, balances, status, refresh } = useWallet();
+  const { publicKey, balances, status, refresh, client } = useWallet();
   const { markets } = useMarkets();
   const [positions, setPositions] = useState<PositionRow[]>([]);
   const [trades, setTrades] = useState<TradeRow[]>([]);
   const [loadingIndex, setLoadingIndex] = useState(false);
+  const [claims, setClaims] = useState<Record<string, ClaimState>>({});
+  const [claimedNow, setClaimedNow] = useState<ClaimedNow[]>([]);
 
   useEffect(() => {
     if (!supabaseConfigured() || !publicKey) {
@@ -99,6 +116,7 @@ export default function PortfolioPage() {
   // Claimable winnings: resolved markets where this wallet holds winning tokens.
   // Computable only from the indexed positions + resolution state.
   const claimable = positions.filter((p) => {
+    if (p.claimed) return false;
     const m = markets.find((mk) => mk.marketId === p.marketId);
     if (!m || m.status !== "resolved") return false;
     const winning = m.account.winningSide;
@@ -106,6 +124,93 @@ export default function PortfolioPage() {
     if (winning === 2) return p.side === "no" && p.noBalance > 0;
     return false;
   });
+
+  /**
+   * Claim winnings for one resolved position via the pm-AMM SDK.
+   * `send.claimWinnings` takes no amount: it burns ALL of this wallet's YES
+   * and NO tokens in the market (both sides, atomically) and pays 1 mUSDC per
+   * winning token. The transaction is verified on-chain before the server
+   * index is updated (POST /api/claims/record, best-effort — the verified
+   * signature is the proof even if the record fails).
+   */
+  async function claim(p: PositionRow) {
+    const key = `${p.marketId}-${p.side}`;
+    const amountMicro = p.side === "yes" ? p.yesBalance : p.noBalance;
+    if (!client || !publicKey) {
+      setClaims((c) => ({ ...c, [key]: { phase: "error", error: "No wallet connected." } }));
+      return;
+    }
+    const market = markets.find((mk) => mk.marketId === p.marketId);
+    if (!market || market.status !== "resolved") {
+      setClaims((c) => ({
+        ...c,
+        [key]: { phase: "error", error: "This market is not resolved — nothing can be claimed yet." },
+      }));
+      return;
+    }
+    if (amountMicro <= 0) {
+      setClaims((c) => ({
+        ...c,
+        [key]: { phase: "error", error: "No winning tokens held in this market." },
+      }));
+      return;
+    }
+    setClaims((c) => ({ ...c, [key]: { phase: "signing" } }));
+    try {
+      const sig = await client.send.claimWinnings(market.pda);
+      setClaims((c) => ({ ...c, [key]: { phase: "verifying" } }));
+      const verification = await verifyTransaction(getConnection(), sig, {
+        expectedSigner: publicKey.toBase58(),
+      });
+      if (!verification.ok) {
+        setClaims((c) => ({
+          ...c,
+          [key]: {
+            phase: "error",
+            error: `Claim sent but verification failed: ${verification.error} (signature ${sig} — check it on Solscan before retrying).`,
+          },
+        }));
+        return;
+      }
+      let recordNote: string | undefined;
+      try {
+        const res = await fetch("/api/claims/record", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            signature: sig,
+            walletAddress: publicKey.toBase58(),
+            marketId: p.marketId,
+            side: p.side,
+          }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string };
+          recordNote = `Claim confirmed on-chain, but the server index did not record it (${body.error ?? res.statusText}) — this row may reappear until the index refreshes.`;
+        }
+      } catch (e) {
+        recordNote = `Claim confirmed on-chain, but the server index did not record it (${(e as Error).message}) — this row may reappear until the index refreshes.`;
+      }
+      setClaims((c) => {
+        const next = { ...c };
+        delete next[key];
+        return next;
+      });
+      setClaimedNow((list) => [
+        ...list,
+        { marketId: p.marketId, side: p.side, amountMicro, signature: sig, recordNote },
+      ]);
+      setPositions((list) =>
+        list.filter((row) => !(row.marketId === p.marketId && row.side === p.side)),
+      );
+      await refresh();
+    } catch (e) {
+      setClaims((c) => ({
+        ...c,
+        [key]: { phase: "error", error: `Claim failed: ${(e as Error).message}` },
+      }));
+    }
+  }
 
   return (
     <div className="space-y-8">
@@ -230,8 +335,12 @@ export default function PortfolioPage() {
       {/* Claimable winnings */}
       <section>
         <h2 className="text-lg font-bold text-slate-50">Claimable winnings</h2>
+        <p className="mt-1 text-sm text-slate-400">
+          Claiming burns <strong className="text-slate-200">all</strong> YES and NO tokens
+          you hold in that market — both sides — and pays 1 mUSDC per winning token.
+        </p>
         <div className="mt-4">
-          {claimable.length === 0 ? (
+          {claimable.length === 0 && claimedNow.length === 0 ? (
             <EmptyState
               title="Nothing claimable right now"
               body={
@@ -243,26 +352,81 @@ export default function PortfolioPage() {
               }
             />
           ) : (
-            <ul className="space-y-2">
-              {claimable.map((p) => (
-                <li
-                  key={`${p.marketId}-${p.side}`}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-green-400/30 bg-green-400/5 px-4 py-3 text-sm"
-                >
-                  <span className="text-slate-100">
-                    {marketName(p.marketId)} — {p.side.toUpperCase()} won
-                  </span>
-                  <span className="tabular font-semibold text-green-300">
-                    {formatMusdc(p.side === "yes" ? p.yesBalance : p.noBalance)} claimable
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <>
+              {claimable.length > 0 ? (
+                <ul className="space-y-2">
+                  {claimable.map((p) => {
+                    const key = `${p.marketId}-${p.side}`;
+                    const state = claims[key];
+                    const claiming = state?.phase === "signing" || state?.phase === "verifying";
+                    const amountMicro = p.side === "yes" ? p.yesBalance : p.noBalance;
+                    return (
+                      <li
+                        key={key}
+                        className="rounded-lg border border-green-400/30 bg-green-400/5 px-4 py-3 text-sm"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <span className="text-slate-100">
+                            {marketName(p.marketId)} — {p.side.toUpperCase()} won
+                          </span>
+                          <span className="flex items-center gap-3">
+                            <span className="tabular font-semibold text-green-300">
+                              {formatMusdc(amountMicro)} claimable
+                            </span>
+                            <button
+                              type="button"
+                              disabled={!client || !publicKey || claiming}
+                              onClick={() => void claim(p)}
+                              title="Burns all your YES and NO tokens in this market and pays 1 mUSDC per winning token"
+                              className="rounded-md bg-green-500 px-3 py-1.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+                            >
+                              {state?.phase === "signing"
+                                ? "Waiting for your signature…"
+                                : state?.phase === "verifying"
+                                  ? "Verifying on-chain…"
+                                  : "Claim"}
+                            </button>
+                          </span>
+                        </div>
+                        {state?.phase === "error" && state.error ? (
+                          <p className="mt-2 rounded-md border border-red-400/30 bg-red-400/5 px-3 py-2 text-red-200">
+                            {state.error}
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+              {claimedNow.length > 0 ? (
+                <ul className="mt-3 space-y-2">
+                  {claimedNow.map((c) => (
+                    <li
+                      key={c.signature}
+                      className="rounded-lg border border-green-400/40 bg-green-400/5 px-4 py-3 text-sm"
+                    >
+                      <p className="font-semibold text-green-300">
+                        Claimed {formatMusdc(c.amountMicro)} from {marketName(c.marketId)} —{" "}
+                        {c.side.toUpperCase()} won ✓
+                      </p>
+                      <p className="mt-1">
+                        <TxLink signature={c.signature} />
+                      </p>
+                      {c.recordNote ? (
+                        <p className="mt-1 text-xs leading-relaxed text-amber-300">
+                          {c.recordNote}
+                        </p>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
           )}
           <p className="mt-2 text-xs text-slate-500">
-            Claiming runs through the pm-AMM&apos;s redeem flow from your own wallet. The
-            claim button is wired to the market&apos;s resolution state above — never to an
-            unverified claim.
+            Claiming calls the pm-AMM&apos;s claimWinnings from your own wallet. A claim
+            only appears for a resolved market where you hold winning tokens, and the
+            transaction is verified on-chain before it is recorded.
           </p>
         </div>
       </section>

@@ -25,12 +25,15 @@ import {
 const TRACTION_PATH = join(process.cwd(), "docs", "TRACTION.md");
 
 const SHORT_MARKETS: { name: string; durationSecs: number; initialPriceBps: number }[] = [
-  { name: "Will BTC close above $100k in the next 5 minutes?", durationSecs: 300, initialPriceBps: 5000 },
-  { name: "Will SOL outperform BTC over the next 7 minutes?", durationSecs: 420, initialPriceBps: 4500 },
-  { name: "Will ETH trade above $4,000 in the next 9 minutes?", durationSecs: 540, initialPriceBps: 5500 },
-  { name: "Will BTC volatility spike in the next 10 minutes?", durationSecs: 600, initialPriceBps: 4000 },
-  { name: "Will SOL close the next 12 minutes in the green?", durationSecs: 720, initialPriceBps: 6000 },
-  { name: "Will the crypto fear index stay greedy for 15 minutes?", durationSecs: 900, initialPriceBps: 5000 },
+  // Program enforces duration > 300s strictly (300s fails on clock skew —
+  // probed 2026-12-02 via scripts/probe-duration.ts: 301s passes, 300s fails
+  // with InvalidDuration 6012). 360s is the shortest safe duration.
+  { name: "Will BTC close above $100k in the next 6 minutes?", durationSecs: 360, initialPriceBps: 5000 },
+  { name: "Will SOL outperform BTC over the next 8 minutes?", durationSecs: 480, initialPriceBps: 4500 },
+  { name: "Will ETH trade above $4,000 in the next 10 minutes?", durationSecs: 600, initialPriceBps: 5500 },
+  { name: "Will BTC volatility spike in the next 11 minutes?", durationSecs: 660, initialPriceBps: 4000 },
+  { name: "Will SOL close the next 13 minutes in the green?", durationSecs: 780, initialPriceBps: 6000 },
+  { name: "Will the crypto fear index stay greedy for 16 minutes?", durationSecs: 960, initialPriceBps: 5000 },
 ];
 
 const LONG_MARKETS: { name: string; durationSecs: number; initialPriceBps: number }[] = [

@@ -15,6 +15,23 @@ import { supabaseConfigured } from "@/lib/config";
 
 const SESSION_KEY = "mirror-siws-session";
 
+/**
+ * Read the stored SIWS JWT for this wallet, or null when there is no session
+ * (or the stored session belongs to another wallet). API routes that require
+ * a session take it as `Authorization: Bearer <token>`.
+ */
+export function getSiwsToken(walletAddress: string | null): string | null {
+  if (!walletAddress) return null;
+  try {
+    const saved = localStorage.getItem(SESSION_KEY);
+    if (!saved) return null;
+    const { wallet, token } = JSON.parse(saved) as { wallet: string; token: string };
+    return wallet === walletAddress && token ? token : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface AuthState {
   configured: boolean;
   authenticated: boolean;

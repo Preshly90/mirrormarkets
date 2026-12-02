@@ -402,7 +402,7 @@ solana-mirrormarkets/
 | R8 | `ix.swap` needs BOTH YES and NO ATAs | `AccountNotInitialized (3012)` | Use `send.swap` (auto-creates ATAs); if `ix.*` is ever used, prepend idempotent ATA creation for both |
 | R9 | Resolution is manual, creator-controlled; no oracle; no external audit | A market can resolve arbitrarily; users may over-trust outcomes | Disclosed in-app (market detail + footer/about) and in submission limitations; demo uses short-duration markets the builder resolves transparently |
 | R10 | Devnet holds ~46 expired test markets | Discover page polluted with dead markets | Filter `endTs > now && !resolved` for Active; separate Recently Resolved list; `fetchAllMarkets(443)` for current layout only |
-| R11 | Market names 1..64 bytes; durations ≥300 s; vault commit ≥60 s | Creation failures | Client-side validation before `createMarket`; server validates again |
+| R11 | Market names 1..64 bytes; durations >300 s (≥360 s with clock-skew margin — 300 s fails on-chain with InvalidDuration 6012, probed 2026-12-02); vault commit ≥60 s | Creation failures | Client-side validation before `createMarket`; server validates again |
 | R12 | Burner key lives in `localStorage` | Anyone with DevTools access can take the play funds | Devnet-only by design; banner states it; never use the pattern for real funds; `reset()` available |
 | R13 | Supabase project does not exist yet | Social/copy features cannot run live | Schema + RLS + all code ship env-driven; app degrades gracefully (on-chain trading works without Supabase; social features show a "connect Supabase" state) |
 | R14 | Vercel credentials may not exist | No public URL | Build deploy-ready (`vercel.json`, env docs); deploy only if credentials allow; otherwise report as blocked |

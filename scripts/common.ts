@@ -30,7 +30,7 @@ export function guardDevnet(): void {
 }
 
 export function connection(): Connection {
-  return getConnection();
+  return patchConfirmHttp(getConnection());
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -50,6 +50,73 @@ export async function withTimeout<T>(p: Promise<T>, ms: number, label: string): 
   } finally {
     if (timer) clearTimeout(timer);
   }
+}
+
+/**
+ * HTTP-polling replacement for Connection.confirmTransaction.
+ *
+ * The VM's egress proxy breaks wss:// to api.devnet.solana.com (TLS
+ * "wrong version number"), so the stock websocket-based confirmation always
+ * times out after 30s even when the transaction landed on-chain. Poll
+ * getSignatureStatuses over plain HTTPS instead. Returns the same shape
+ * callers expect: { context: { slot }, value: { err, confirmations,
+ * confirmationStatus } }.
+ */
+export async function confirmHttp(
+  conn: Connection,
+  signature: string,
+  timeoutMs = 60_000,
+): Promise<{
+  context: { slot: number };
+  value: { err: unknown; confirmations: number | null; confirmationStatus: string };
+}> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const res = await conn.getSignatureStatuses([signature], {
+      searchTransactionHistory: true,
+    });
+    const st = res.value[0];
+    if (st) {
+      if (st.err) {
+        return {
+          context: { slot: res.context.slot },
+          value: { err: st.err, confirmations: st.confirmations, confirmationStatus: st.confirmationStatus ?? "processed" },
+        };
+      }
+      if (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized") {
+        return {
+          context: { slot: res.context.slot },
+          value: { err: null, confirmations: st.confirmations, confirmationStatus: st.confirmationStatus },
+        };
+      }
+    }
+    if (Date.now() > deadline) {
+      throw new Error(
+        `Transaction ${signature} was not confirmed via HTTP polling in ${timeoutMs}ms — check its status on Solscan before retrying.`,
+      );
+    }
+    await sleep(2000);
+  }
+}
+
+/**
+ * Override one Connection instance's confirmTransaction with the HTTP
+ * poller above. This also fixes the pm-AMM SDK path: the SDK's
+ * sendAndConfirm calls connection.confirmTransaction on the same instance.
+ * App code (src/lib/solana/connection.ts) is NOT touched — browsers do not
+ * have this websocket problem.
+ */
+export function patchConfirmHttp(conn: Connection): Connection {
+  const flagged = conn as unknown as { __patchedConfirm?: boolean };
+  if (flagged.__patchedConfirm) return conn;
+  flagged.__patchedConfirm = true;
+  (conn as unknown as { confirmTransaction: unknown }).confirmTransaction = async (
+    strategy: string | { signature: string },
+  ) => {
+    const sig = typeof strategy === "string" ? strategy : strategy.signature;
+    return confirmHttp(conn, sig);
+  };
+  return conn;
 }
 
 /** Load a keypair from a base58 env var, or null when absent/invalid. */

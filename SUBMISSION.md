@@ -79,7 +79,7 @@ Nothing in the traction log is projected or fabricated.
 
 ## Links
 
-- GitHub repo: _(public repo link — to be added on push)_
+- GitHub repo: https://github.com/Preshly90/mirrormarkets
 - Live demo: _(Vercel URL — pending deployment; no credentials yet)_
 - Pitch video (max 3 min): _(pending — to be recorded after the SOL blocker clears)_
 - Technical architecture: `ARCHITECTURE.md` in the repo

@@ -5,27 +5,34 @@
 > which has no monetary value. Devnet-only play money; creator-controlled
 > resolution; no external audit.
 
-## Summary (as of 2026-12-02 ~00:55 WAT)
+## Summary (as of 2026-12-02 ~01:24 WAT — after the first on-chain rehearsal)
 
 | Metric | Real value |
 |---|---|
 | Demo users (wallets funded) | 4 |
-| Markets created | 0 — blocked on devnet SOL (see below) |
-| Trades executed | 0 — blocked on devnet SOL |
-| Volume transacted | 0 mUSDC |
+| Markets created | 9 (6 short-duration + 3 × 24h; 2 resolved) |
+| Trades executed | 3 (Trader A ×2, Trader B copy ×1) |
+| Volume transacted | 12.5 mUSDC (5 + 5 + 2.5) |
+| Markets resolved | 2 (#267361431037972 YES, #219848775636803 NO) |
+| Winnings claimed | 2 (A 15.5231 mUSDC, B 3.1433 mUSDC) |
 
 ## Demo wallets funded — 2026-12-02
 
 Each wallet claimed 1,000 mUSDC from the pm-AMM faucet
 (`https://pm-amm-devnet.vercel.app/api/faucet`, role `player`).
-Balances verified via the devnet RPC after the claims landed.
+Balances below are the FINAL balances after the rehearsal
+(verified via the devnet RPC ~01:24 WAT).
 
 | Wallet | Address | mUSDC | SOL |
 |---|---|---|---|
-| A — Trader A (forecaster) | `2TLJmckmT2m47mZXVSMMkGpEy1fxFrKCYuGPkNzF4C1E` | 1,000 | 0 |
-| B — Trader B (follower) | `77ePZVv9oK3qwbBpzjRZPVCNXnbVRmhuEVjHZ8D2Wj6U` | 1,000 | 0 |
-| C — Trader C (comparison) | `8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez` | 1,000 | 0 |
-| Builder (demo-market creator) | `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` | 1,000 | 0 |
+| A — Trader A (forecaster) | `2TLJmckmT2m47mZXVSMMkGpEy1fxFrKCYuGPkNzF4C1E` | 1,005.523099 | 2.0 |
+| B — Trader B (follower) | `77ePZVv9oK3qwbBpzjRZPVCNXnbVRmhuEVjHZ8D2Wj6U` | 1,000.643262 | 1.0 |
+| C — Trader C (comparison) | `8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez` | 1,000 | 1.0 |
+| Builder (demo-market creator) | `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` | 910.125 | 15.7498 |
+
+Builder mUSDC is 910.125, not 910: the extra 0.125 is the creator's 50%
+share of the 2% swap fees on its own markets (3 swaps × 2% fee × 50%).
+Builder SOL fell from 16 to 15.7498 across 9 market creations + 2 resolutions.
 
 Solscan (devnet) account links:
 
@@ -34,28 +41,79 @@ Solscan (devnet) account links:
 - C: https://solscan.io/account/8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez?cluster=devnet
 - Builder: https://solscan.io/account/FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ?cluster=devnet
 
-## Blocker: devnet SOL = 0 on every wallet
+## SOL blocker — CLEARED 2026-12-02 ~01:09 WAT
 
-No transaction (market creation, swap, copy) can run until at least one
-wallet holds devnet SOL for fees. What was tried on 2026-12-02:
+20 devnet SOL landed in the builder wallet via https://devnetfaucet.org
+(the user authorised the third-party GitHub app "Devnet Faucet by ferric"
+himself and completed its X whitelist steps from @anonpresh). What had
+failed before that:
 
 - pm-AMM faucet: returns `{"ok":true,"amount":1000,"sol":0,"solSkipped":"reserve"}`
-  for every role (`player`, `builder`, `creator`) — its SOL reserve is empty.
-  It still dispenses the 1,000 mUSDC.
+  for every role — its SOL reserve is empty. It still dispenses the 1,000 mUSDC.
 - Public RPC airdrop (`api.devnet.solana.com` `requestAirdrop`): closed —
-  `410 Gone: "The RPC faucet is closed on this cluster. Request test SOL at
-  https://faucet.solana.com"`. Alternate public RPCs (Alchemy demo,
-  Ankr, Helius) also failed (timeouts / errors).
-- Next step (needs a browser/human): claim devnet SOL at
-  https://faucet.solana.com (2 requests / 8h, up to 5 SOL each) or
-  https://devnetfaucet.org (advertised 20 SOL) for the builder wallet
-  `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` first, then A/B/C.
-  Once the builder holds ~0.5 SOL, re-run `scripts/create-demo-markets.ts`
-  and `scripts/rehearse-swap.ts`; their results will be appended here with
-  real signatures.
+  `410 Gone`. faucet.solana.com also failed (Cloudflare Turnstile; the page
+  says AI agents should not use it).
+
+The builder then funded the demo wallets with SOL directly
+(`scripts/fund-from-builder.ts`, 1 SOL each):
+
+- Builder → A, 1 SOL — [tx](https://solscan.io/tx/xKjjDh2FDpm6pZy6JXZDuToMm6i7fPpN2DUNMiE74pudYnVB4wbMuWrGTNpzMxBoaMhxydRbGZh4PuHLiA5NFYV?cluster=devnet) (slot 528480716; landed during the websocket-confirmation incident below)
+- Builder → A, 1 SOL — [tx](https://solscan.io/tx/wArQ1q3n7AJFwfoPKTg3GPkEJfXfBHhMDrCaVDKKEpSHWnLuVYzjVVeCoyFqpacEsHXLQ64oGTaXJSoGnQf4EFA?cluster=devnet) (slot 528481154)
+- Builder → B, 1 SOL — [tx](https://solscan.io/tx/3VSFdXqkkBkmgJfv9HAp9vEfAKxwZkbxzcyvfqgccMYPK1ByHtQZpKzBbaBTQ5ZJxX3EFUgt1xyditaTLpovX8A4?cluster=devnet) (slot 528481164)
+- Builder → C, 1 SOL — [tx](https://solscan.io/tx/42Jg27m9M8ua7hng48uUpzzPqqujM86tMR54krGBEphiRjvGtGBjP8x3G4SS9CQy36aPDMUBENxKzFVBzDLfs2wM?cluster=devnet) (slot 528481175)
+
+Environment quirk found during the rehearsal: the VM's egress proxy breaks
+wss:// to `api.devnet.solana.com` (TLS "wrong version number"), so the stock
+websocket-based `confirmTransaction` always times out after 30s even when
+the transaction landed. `scripts/common.ts` now overrides the connection's
+`confirmTransaction` with an HTTP-polling implementation (`confirmHttp` /
+`patchConfirmHttp`); this also fixes the pm-AMM SDK path, which calls
+`connection.confirmTransaction` inside `sendAndConfirm`. App code
+(`src/lib/solana/connection.ts`) was NOT touched — browsers do not have
+this websocket problem.
+
+Program quirk found during the rehearsal: the pm-AMM program rejects a
+300s market duration with `InvalidDuration` (6012). Probing with
+`scripts/probe-duration.ts` (simulation only, no SOL spent) showed 301s
+passes and 300s fails — the rule is duration strictly > 300s, and the
+300s market failed because on-chain time had advanced past `now + 300`
+by execution. `scripts/create-demo-markets.ts` now uses 360s as the
+shortest duration (6–16 min shorts). ARCHITECTURE.md R11 ("durations
+≥300 s") is therefore wrong in practice and needs correcting to ">300 s,
+≥360 s with margin".
 
 ## Rehearsals / markets / trades
 
-_None yet — waiting on devnet SOL (see blocker above). This section is
-filled in by `scripts/rehearse-swap.ts` and `scripts/create-demo-markets.ts`
-when they run successfully._
+Recorded below with real signatures (all 20 rehearsal transactions were
+re-verified via `getTransaction` after the run: every one resolves to a
+slot with `err: null`).
+
+## Demo markets — 2026-12-02T00:15:00.486Z
+
+- Builder: `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`
+- Market #267361431037972 "Will BTC close above $100k in the next 6 minutes?" (360s) — PDA `4vNpgkHkXBeATzsP6de3wwJHi6nR6ZAr68YM3pTLgTN` — [create tx](https://solscan.io/tx/48tTTMuLKTPVtHJ72Zpx1oNaLv2k74JZn8ZGccBBmwRm9R87kXc85rjt1dx3LLvStByhYycSGQCKADo9aoSD2Ahj?cluster=devnet)
+- Market #219848775636803 "Will SOL outperform BTC over the next 8 minutes?" (480s) — PDA `B83TJK4yyDcGLWcv3H6itMijpww33dXEpWu8sKXJbGML` — [create tx](https://solscan.io/tx/5z6MmZefmEkWTSS5UNdkyF9nnS8Z7SHW3DADZyNZD4SCKgj4rYYagzwDBmrC5qTFdrK7s2AxjMkW49P1Kpo6nbQo?cluster=devnet)
+- Market #217874885235321 "Will ETH trade above $4,000 in the next 10 minutes?" (600s) — PDA `4HioAtU19KcATM3K1gcjKMKzrN3apNWzRqd5BtVU3qeM` — [create tx](https://solscan.io/tx/5pYuKC9wTaYT8PYPmjBGrPMVZQMYYunsTbUrHZ56dXtx4H3aJ7DUBhw5nWYV8bEkUKkbc6ASww8Mva4mX7MZer76?cluster=devnet)
+- Market #2504757502875 "Will BTC volatility spike in the next 11 minutes?" (660s) — PDA `5dV2PFEBQdRHRhUss7uFtM596vP4ujen7ZRzmYNYDQ1t` — [create tx](https://solscan.io/tx/RbM4JqJcBEM3aDna5fup6v9M26RMqNRhFMobjDXQHy7sXpA3J9d2sn46GfKSVjJxykrZ2bET4gkzirs7er54tKx?cluster=devnet)
+- Market #116200930737282 "Will SOL close the next 13 minutes in the green?" (780s) — PDA `Hfm7fgDh4vQeHUKjHSwLsgFRTb22ggicigsTzB46ELfr` — [create tx](https://solscan.io/tx/63Su1qiR5hgLHLWuxLd5Xwzh7AXHGF1fT5vYBTBugmb77u6ip6RNKiFd1jit7zDVc1pcHLA6jWZY1EejzREPhPMp?cluster=devnet)
+- Market #204360081220410 "Will the crypto fear index stay greedy for 16 minutes?" (960s) — PDA `5SU3PpNuavEPhJQycDEcjd98te9NSCRZVKwaTyak6Fds` — [create tx](https://solscan.io/tx/wfFTNLavk58GKvm7hJzphRR792tcrBnqrEJpdK7A1psowyAgCVG1rTi4zJjHkLLgE3ksbVJN88i91gfSgBeb3jX?cluster=devnet)
+- Market #34980612184435 "Will BTC close above $110k tomorrow?" (86400s) — PDA `7ATkFPqsSmP1ZmyXdw3SpM5AdXY5hUbhE2gnRpG3X45o` — [create tx](https://solscan.io/tx/2i273Ccqdg51V1Z91ME24ggQ5J2kxuGMrd9hEw6NvdWcJkRVZ9reGge3Fdv1iTQ561GWq4gSCg4xdZBwpfKofqhZ?cluster=devnet)
+- Market #91215074376111 "Will SOL flip ETH in market cap this week?" (86400s) — PDA `AnF7MfpyK2teP8ks6f5rDTUQqT69WS1tVUsRxFF3PyKh` — [create tx](https://solscan.io/tx/593A5NCfTHAQqycPMMFBFg4fi8rmKFVQH65m2k6jqa1yvaYV3Dwwuw6ENRg2PRoK3nbZByhE1c2shcBwxFPVqjK5?cluster=devnet)
+- Market #244195185010303 "Will a spot crypto ETF see net inflows tomorrow?" (86400s) — PDA `5bun7uUfnSZfR1b2DYto8uS86cHi2hoRjrJpGoGRQSLa` — [create tx](https://solscan.io/tx/31tTvpX3oUhx3FEogiw6NyecTFGXCNCjYsZcozyFx5CW9Y9RVcM9zXx7v5aXeanuUf8B3BkSPLFxAjmmiUM4G28E?cluster=devnet)
+- Seed liquidity: 10 mUSDC per market (90 mUSDC total)
+
+## Copy rehearsal — 2026-12-02T00:16:10.093Z
+
+- Market #267361431037972 "Will BTC close above $100k in the next 6 minutes?" (PDA `4vNpgkHkXBeATzsP6de3wwJHi6nR6ZAr68YM3pTLgTN`)
+- Trader A (leader) FIRST buy, 5 mUSDC — expected out 8549956 micro YES (fee 100000 micro) — signature `3UmM9VuieRAxX2CDnFCv32XvWq2bycFTWzWVbh5r9RN6jKDj4uFBzzWyz2sejKfxcdHxYk8g5eqpwaAcZSkLdqBD` — [Solscan](https://solscan.io/tx/3UmM9VuieRAxX2CDnFCv32XvWq2bycFTWzWVbh5r9RN6jKDj4uFBzzWyz2sejKfxcdHxYk8g5eqpwaAcZSkLdqBD?cluster=devnet) — verified slot 528481727. (This trade ran in the first `rehearse-copy.ts` attempt, which then aborted on a script bug before the copy — the line was added here manually from the verified on-chain record. The run was repeated, hence the second A buy below.)
+- Trader A (leader) bought YES with 5 mUSDC — expected out 6975662 micro YES (fee 100000 micro) — signature `51LJbDKMrQL5kHPqE6TFAWYKgh2149DQjgphY37GMty8kb56urcojGgboYucnyndaVWbBy6XKjGAEPDdiZWWJ9Hm` — [Solscan](https://solscan.io/tx/51LJbDKMrQL5kHPqE6TFAWYKgh2149DQjgphY37GMty8kb56urcojGgboYucnyndaVWbBy6XKjGAEPDdiZWWJ9Hm?cluster=devnet) — verified slot 528481898
+- Trader B (follower) COPIED at 50% = 2.5 mUSDC (max/trade 5 mUSDC, max exposure 25 mUSDC) — expected out 3143424 micro YES (fee 50000 micro) — signature `2cj6hTHZzxjWqmayvqQkW394SAcAm94n7CVywMKeLN9EEDs4nDoXFKg9eRrgWW5VvDLNwkKUdVe84e9ibw3fZneo` — [Solscan](https://solscan.io/tx/2cj6hTHZzxjWqmayvqQkW394SAcAm94n7CVywMKeLN9EEDs4nDoXFKg9eRrgWW5VvDLNwkKUdVe84e9ibw3fZneo?cluster=devnet) — verified slot 528481918
+- Each trade used its own fresh quote (official quoteSwap helper) immediately before sending; both signatures verified on-chain with the follower's own signature on the copy.
+
+## Resolution + claims — 2026-12-02T00:22:44.337Z
+
+- Market `4vNpgkHkXBeATzsP6de3wwJHi6nR6ZAr68YM3pTLgTN` resolved YES by the creator (builder) — signature `4QXCWZnvg1tzU9YpovBZTxysgepp3SJ9aeSowUb2QNW4Kir4LstdVzovXnKbAjNzZ3wzgbKpMt4rx1xMxCaxfu7M` — [Solscan](https://solscan.io/tx/4QXCWZnvg1tzU9YpovBZTxysgepp3SJ9aeSowUb2QNW4Kir4LstdVzovXnKbAjNzZ3wzgbKpMt4rx1xMxCaxfu7M?cluster=devnet) — verified slot 528483036
+- Trader A claimed winnings — signature `4ZxgMJmdH9VY7uBuM5hXNP99mU2xKYGAMpSgvrRqj7xPGrLGTXMvM2NrSKharNXZsGdgDkRDTi8eTCzondtUQzQX` — [Solscan](https://solscan.io/tx/4ZxgMJmdH9VY7uBuM5hXNP99mU2xKYGAMpSgvrRqj7xPGrLGTXMvM2NrSKharNXZsGdgDkRDTi8eTCzondtUQzQX?cluster=devnet) — verified slot 528483052
+- Trader B claimed winnings — signature `qD6TrHo5x9rfk6eQmANrGcvf71bNyKRamGpPmd2UCKSoAA5cbpLSFcLkYXepBSnj7VT7AmSh3GfcHPdvZwcpJbc` — [Solscan](https://solscan.io/tx/qD6TrHo5x9rfk6eQmANrGcvf71bNyKRamGpPmd2UCKSoAA5cbpLSFcLkYXepBSnj7VT7AmSh3GfcHPdvZwcpJbc?cluster=devnet) — verified slot 528483065
+- Trader A mUSDC 990 -> 1005.523099 (claimed 15.5231); Trader B mUSDC 997.5 -> 1000.643262 (claimed 3.1433). 1 mUSDC per winning token.
+- Extra market `B83TJK4yyDcGLWcv3H6itMijpww33dXEpWu8sKXJbGML` resolved NO (no demo positions) — signature `4CAg5ykNebJKTPz1rH9sL3TzkDRjGGdzoULuWA1ugEo3R79Eu8wuk6wdQ1Bru9oFP1p4sTKD2GoqEb8TCGzez5VD` — [Solscan](https://solscan.io/tx/4CAg5ykNebJKTPz1rH9sL3TzkDRjGGdzoULuWA1ugEo3R79Eu8wuk6wdQ1Bru9oFP1p4sTKD2GoqEb8TCGzez5VD?cluster=devnet) — verified slot 528483556

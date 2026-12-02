@@ -48,7 +48,7 @@ function toView(pda: PublicKey, account: MarketAccount): MarketView {
   const liquidityMicro = Math.round(poolValue(state.price, state.lEff));
   return {
     pda,
-    marketId: account.marketId,
+    marketId: account.marketId.toNumber(),
     name: new TextDecoder().decode(new Uint8Array(account.name)).replace(/\0/g, "").trim(),
     authority: account.authority.toBase58(),
     endTs: account.endTs.toNumber(),
