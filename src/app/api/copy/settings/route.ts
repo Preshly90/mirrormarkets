@@ -1,0 +1,116 @@
+/**
+ * GET /api/copy/settings?follower=&leader= — read copy settings.
+ * POST /api/copy/settings — upsert a follower's settings for a leader.
+ * Session required; the follower must be the session wallet. Defaults are
+ * the demo preset (50% / 5 mUSDC max per trade / 25 mUSDC max exposure /
+ * 0.1 mUSDC min / Crypto / manual approval).
+ */
+import type { NextRequest } from "next/server";
+import { DEMO_COPY_PRESET } from "@/lib/predict/constants";
+import { walletUuid } from "@/lib/supabase/server";
+import {
+  err,
+  json,
+  readJson,
+  requireSession,
+  serviceOr503,
+  validWallet,
+} from "@/lib/api/http";
+import { ensureProfile } from "@/lib/api/profiles";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
+  const [sb, notConfigured] = serviceOr503();
+  if (!sb) return notConfigured;
+  const follower = validWallet(req.nextUrl.searchParams.get("follower"));
+  const leader = validWallet(req.nextUrl.searchParams.get("leader"));
+  if (!follower && !leader) {
+    return err("Query param ?follower= and/or ?leader= is required.", 400);
+  }
+  let query = sb.from("copy_settings").select("*");
+  if (follower) query = query.eq("follower_id", walletUuid(follower));
+  if (leader) query = query.eq("leader_id", walletUuid(leader));
+  const { data, error } = await query.order("updated_at", { ascending: false });
+  if (error) return err(`Could not read copy settings: ${error.message}`, 500);
+  return json({ settings: data ?? [] });
+}
+
+export async function POST(req: NextRequest) {
+  const [session, unauthorized] = requireSession(req);
+  if (!session) return unauthorized;
+  const [sb, notConfigured] = serviceOr503();
+  if (!sb) return notConfigured;
+  const body = await readJson(req);
+  const followerWallet = validWallet(body.followerWallet);
+  const leaderWallet = validWallet(body.leaderWallet);
+  if (!followerWallet || !leaderWallet) {
+    return err("followerWallet and leaderWallet must be valid Solana addresses.", 400);
+  }
+  if (followerWallet !== session.walletAddress) {
+    return err("The follower must be the session wallet.", 403);
+  }
+  if (followerWallet === leaderWallet) return err("You cannot copy yourself.", 400);
+
+  const copyRatioBps =
+    body.copyRatioBps === undefined ? DEMO_COPY_PRESET.copyRatioBps : Number(body.copyRatioBps);
+  const maxPerTradeMicro =
+    body.maxPerTradeMicro === undefined
+      ? DEMO_COPY_PRESET.maxPerTradeMicro
+      : Number(body.maxPerTradeMicro);
+  const maxExposureMicro =
+    body.maxExposureMicro === undefined
+      ? DEMO_COPY_PRESET.maxExposureMicro
+      : Number(body.maxExposureMicro);
+  const minTradeMicro =
+    body.minTradeMicro === undefined ? DEMO_COPY_PRESET.minTradeMicro : Number(body.minTradeMicro);
+  const categories =
+    body.categories === undefined
+      ? [...DEMO_COPY_PRESET.categories]
+      : Array.isArray(body.categories)
+        ? body.categories.filter((c): c is string => typeof c === "string")
+        : null;
+  const enabled = body.enabled === undefined ? true : body.enabled === true;
+
+  if (!Number.isInteger(copyRatioBps) || copyRatioBps < 0 || copyRatioBps > 10_000) {
+    return err("copyRatioBps must be an integer between 0 and 10000.", 400);
+  }
+  for (const [label, v] of [
+    ["maxPerTradeMicro", maxPerTradeMicro],
+    ["maxExposureMicro", maxExposureMicro],
+    ["minTradeMicro", minTradeMicro],
+  ] as const) {
+    if (!Number.isInteger(v) || v <= 0) return err(`${label} must be a positive integer (micro-units).`, 400);
+  }
+  if (minTradeMicro > maxPerTradeMicro) {
+    return err("minTradeMicro must not exceed maxPerTradeMicro.", 400);
+  }
+  if (!categories || categories.length === 0) {
+    return err("categories must be a non-empty array of category names.", 400);
+  }
+
+  await ensureProfile(sb, followerWallet);
+  await ensureProfile(sb, leaderWallet);
+
+  const { data, error } = await sb
+    .from("copy_settings")
+    .upsert(
+      {
+        follower_id: walletUuid(followerWallet),
+        leader_id: walletUuid(leaderWallet),
+        follower_wallet: followerWallet,
+        leader_wallet: leaderWallet,
+        copy_ratio_bps: copyRatioBps,
+        max_per_trade_micro: maxPerTradeMicro,
+        max_exposure_micro: maxExposureMicro,
+        min_trade_micro: minTradeMicro,
+        categories,
+        enabled,
+      },
+      { onConflict: "follower_id,leader_id" },
+    )
+    .select()
+    .single();
+  if (error) return err(`Could not save copy settings: ${error.message}`, 500);
+  return json({ settings: data });
+}

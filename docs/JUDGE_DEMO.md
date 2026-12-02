@@ -1,0 +1,151 @@
+# MirrorMarkets — Judge Demo (10 steps)
+
+> **Hackathon:** Solana Perps and Prediction Markets (deadline Tue 8 Dec 2026, 22:00 WAT).
+> **Product:** social prediction trading on the PREDICT pm-AMM, Solana Devnet only.
+> **Tagline:** "Don't just predict. Follow the people who get it right."
+>
+> **Demo wallets (Devnet burner wallets, provisioned in the browser):**
+> - **A — Trader A** — established forecaster (copy source)
+> - **B — Trader B** — follower (copies A at 50% / 5 mUSDC max per trade / 25 mUSDC max exposure / Crypto / manual approval)
+> - **C — Trader C** — second trader, for comparison
+>
+> **Before you start:** open the app, confirm the WalletBar shows a wallet with an
+> mUSDC balance (Try Demo provisions one and the faucet tops it up). All tokens are
+> mock USDC (mUSDC) with no monetary value. Markets resolve at their creator's
+> discretion; there is no oracle. Neither PREDICT nor MirrorMarkets has an external
+> audit; this is a Devnet demo, not mainnet-ready.
+>
+> **Signatures below are TODO** — the rehearsal agent fills them in after the live
+> rehearsal run, with Solscan Devnet links. Never invent a signature.
+
+---
+
+## Step 1 — Landing page
+
+**Clicks:** open the app at `/`.
+
+**Expected:** branding ("MirrorMarkets"), the tagline *"Don't just predict. Follow the
+people who get it right."*, a trending-markets grid (live Devnet markets with YES/NO
+prices, liquidity, expiry countdowns), featured traders (Trader A / B / C), a live
+activity feed (or an honest "No activity yet" state), and a prominent **Try Demo**
+button.
+
+## Step 2 — Connect wallet (Try Demo)
+
+**Clicks:** click **Try Demo — get a test wallet** in the hero.
+
+**Expected:** a demo wallet is provisioned in the browser; the UI shows its address
+and mUSDC balance, labelled "test tokens with no monetary value". The WalletBar at the
+top shows the same wallet, its SOL balance, and a "Ready" status. Switching wallets
+in the WalletBar changes only the active signer — it never moves funds.
+
+## Step 3 — Discover a trader
+
+**Clicks:** nav **Traders** → open **Trader A**'s profile.
+
+**Expected:** public profile with wallet address (Solscan link), follower/following
+counts, and verified performance: accuracy (resolved markets only), realized P&L, ROI,
+resolved count, recent activity. If Trader A has fewer than 5 resolved predictions the
+accuracy cell says "insufficient data" — performance is never invented.
+
+## Step 4 — Follow trader
+
+**Clicks:** on Trader A's profile, click **Follow**. (Requires Supabase configured and
+a wallet sign-in (SIWS); if social features are unavailable the page says so plainly
+instead of pretending the follow worked.)
+
+**Expected:** the button flips to **Unfollow** and the follower count increments
+immediately.
+
+## Step 5 — Configure copy trading
+
+**Clicks:** click **Copy Trader** (or nav **Copy**) → set the demo preset:
+**50% ratio, 5 mUSDC max per trade, 25 mUSDC max exposure, 0.1 mUSDC minimum,
+Crypto, manual approval, enabled** → Save (or **Reset to demo preset**).
+
+**Expected:** the settings form shows the preset; the preview card shows what a copy
+of a 10 mUSDC leader trade sizes to (5.00 mUSDC under the preset). Copying is manual
+only — there is no auto-copy switch anywhere.
+
+## Step 6 — Leader makes a trade
+
+**Clicks:** WalletBar → switch to **Trader A**. Open a live market from **Discover**.
+In the trade ticket: pick **YES**, enter an amount (e.g. 5 mUSDC), review the quote
+(expected output, 2% PREDICT fee, 1% slippage, min output), click **Review** then
+**Sign & swap**.
+
+**Expected:** the trade confirms on-chain; the UI shows **"Trade confirmed on-chain ✓"**
+with the bought amount, the fee, and a Solscan Devnet link.
+
+> **Leader trade signature (rehearsal fills in):**
+> - Signature: `TODO`
+> - Solscan: `TODO`
+> - Market: `TODO` (market id + name)
+> - Side / amount: YES / `TODO` mUSDC
+
+## Step 7 — Follower receives the trade
+
+**Clicks:** WalletBar → switch back to **Trader B**. Open the **Mirror Feed** (landing
+page "Live activity" section, or the trader's profile activity).
+
+**Expected:** Trader A's trade is visible with identity, market, side, size, and its
+signature + Solscan link, and a **Copy** button (on the Copy page's pending
+opportunities list).
+
+## Step 8 — Copy trade
+
+**Clicks:** **Copy** page → **Review & copy** on the pending opportunity. Review the
+proposed amount (from B's settings: min(leader × 50%, 5 mUSDC, remaining exposure)),
+the **fresh** quote fetched at review time (never the leader's quote), expected output,
+2% fee, 1% slippage. Read the disclosure in the modal. Click **Sign & copy trade**.
+
+**Expected:** the copy executes from Trader B's own wallet, verifies on-chain, and
+shows B's own signature + Solscan link. The modal rejects over-limit, over-balance,
+expired-market, and already-executed copies with a plain reason.
+
+> **Follower copy signature (rehearsal fills in):**
+> - Signature: `TODO`
+> - Solscan: `TODO`
+> - Copied amount: `TODO` mUSDC (expected: 50% of the leader trade, capped at 5 mUSDC)
+
+## Step 9 — Verify both trades
+
+**Clicks:** open both Solscan links from steps 6 and 8; open **Portfolio** while on
+Trader B, then switch to Trader A and open A's profile.
+
+**Expected:** two separate transactions, two separate signatures, two independent
+positions and balances. A and B each hold their own YES/NO tokens; no funds moved
+between wallets. (Paste both Solscan URLs here after rehearsal.)
+
+## Step 10 — Portfolio and reputation
+
+**Clicks:** as **Trader B**, open **Portfolio** → check available mUSDC, the copied
+position, copied vs original trade history. As **Trader A**, open the profile →
+verified trades and resolved predictions building the performance history.
+
+**Expected:** B's copied position is listed; the history distinguishes copied from
+original trades. If no market has resolved yet, the UI shows "insufficient data" for
+accuracy/realized profit — it does **not** fabricate a completed prediction or a
+realized profit.
+
+---
+
+## Failure cases the demo also covers
+
+| Case | How to see it | Expected UI |
+|---|---|---|
+| Insufficient balance | Enter an amount above the wallet's mUSDC balance | "Insufficient mUSDC balance" — trade blocked |
+| Expired / resolved market | Open an expired or resolved market | Ticket replaced with "trading is closed" |
+| Stale quote | Wait 30+ s on the review screen | Fresh quote fetched before signing; stale quote never signed |
+| Copy over exposure cap | Set max exposure below the proposed size | Copy modal lists the reason and disables signing |
+| Copy disabled | Turn copy off in settings | Opportunity shows "Copy trading is disabled for this trader." |
+| Duplicate copy | Execute the same opportunity twice | Second attempt rejected as already executed |
+| Supabase not configured | Run with no Supabase env vars | Social sections show "not configured" states; on-chain trading still works |
+
+## Traction log (rehearsal fills in — real numbers only)
+
+- Users (demo wallets that traded): `TODO`
+- Trades executed (with signatures above): `TODO`
+- Volume transacted (mUSDC): `TODO`
+- Markets created for the demo: `TODO`
+- See also: `docs/TRACTION.md` (real signatures only, no projections).

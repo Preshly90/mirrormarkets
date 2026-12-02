@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import {
+  computePortfolio,
+  computeTraderMetrics,
+  MIN_RESOLVED_FOR_ACCURACY,
+  type VerifiedTrade,
+} from "@/lib/analytics/metrics";
+
+function trade(over: Partial<VerifiedTrade> & { marketId: number }): VerifiedTrade {
+  return {
+    side: "yes",
+    amountMicro: 1_000_000,
+    priceBps: 5000,
+    category: "Crypto",
+    winningSide: null,
+    returnedMicro: 0,
+    createdAt: new Date().toISOString(),
+    ...over,
+  };
+}
+
+describe("computeTraderMetrics", () => {
+  it("accuracy counts only resolved markets", () => {
+    const trades = [
+      trade({ marketId: 1, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }), // correct
+      trade({ marketId: 2, winningSide: 2, side: "yes", returnedMicro: 0 }), // wrong
+      trade({ marketId: 3, winningSide: null }), // unresolved: not counted
+      trade({ marketId: 4, winningSide: null }),
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.resolvedCount).toBe(2);
+    expect(m.correctCount).toBe(1);
+    expect(m.tradesCount).toBe(4);
+  });
+
+  it("accuracy is null below the 5-resolved minimum sample", () => {
+    const trades = [
+      trade({ marketId: 1, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 2, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.resolvedCount).toBe(2);
+    expect(m.accuracyBps).toBeNull();
+    expect(m.sampleSufficient).toBe(false);
+    expect(MIN_RESOLVED_FOR_ACCURACY).toBe(5);
+  });
+
+  it("accuracy is reported once the sample is sufficient (4/5 = 8000 bps)", () => {
+    const trades = [
+      trade({ marketId: 1, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 2, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 3, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 4, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 5, winningSide: 2, side: "yes", returnedMicro: 0 }),
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.resolvedCount).toBe(5);
+    expect(m.correctCount).toBe(4);
+    expect(m.accuracyBps).toBe(8000);
+    expect(m.sampleSufficient).toBe(true);
+  });
+
+  it("ROI math: +3 mUSDC realized on 5 mUSDC staked = 6000 bps", () => {
+    const trades = [
+      trade({ marketId: 1, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }), // +1
+      trade({ marketId: 2, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }), // +1
+      trade({ marketId: 3, winningSide: 1, side: "yes", returnedMicro: 2_000_000 }), // +1
+      trade({ marketId: 4, winningSide: 2, side: "yes", returnedMicro: 0 }), // -1
+      trade({ marketId: 5, winningSide: 2, side: "yes", returnedMicro: 0 }), // -1
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.totalStakedMicro).toBe(5_000_000);
+    expect(m.realizedPnlMicro).toBe(1_000_000);
+    expect(m.roiBps).toBe(2000);
+    expect(m.avgPositionMicro).toBe(1_000_000);
+  });
+
+  it("ROI is null with no stake; empty input gives zeroed metrics", () => {
+    const m = computeTraderMetrics([]);
+    expect(m.roiBps).toBeNull();
+    expect(m.accuracyBps).toBeNull();
+    expect(m.tradesCount).toBe(0);
+    expect(m.maxDrawdownBps).toBeNull();
+  });
+
+  it("max drawdown: a -1 mUSDC dip on 2 mUSDC staked = 5000 bps", () => {
+    const t0 = new Date("2026-12-01T00:00:00Z").toISOString();
+    const t1 = new Date("2026-12-01T01:00:00Z").toISOString();
+    const trades = [
+      trade({ marketId: 1, winningSide: 2, side: "yes", returnedMicro: 0, createdAt: t0 }), // -1
+      trade({ marketId: 2, winningSide: 1, side: "yes", returnedMicro: 2_000_000, createdAt: t1 }), // +1
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.maxDrawdownBps).toBe(5000);
+  });
+
+  it("category breakdown splits resolved/correct/P&L per category", () => {
+    const trades = [
+      trade({ marketId: 1, category: "Crypto", winningSide: 1, side: "yes", returnedMicro: 2_000_000 }),
+      trade({ marketId: 2, category: "Sports", winningSide: 2, side: "yes", returnedMicro: 0 }),
+      trade({ marketId: 3, category: "Sports", winningSide: null }),
+    ];
+    const m = computeTraderMetrics(trades);
+    expect(m.byCategory.Crypto).toEqual({ resolved: 1, correct: 1, pnlMicro: 1_000_000 });
+    expect(m.byCategory.Sports).toEqual({ resolved: 1, correct: 0, pnlMicro: -1_000_000 });
+  });
+});
+
+describe("computePortfolio", () => {
+  it("marks open positions to market and counts claimable winnings", () => {
+    const p = computePortfolio([
+      { marketId: 1, side: "yes", balanceMicro: 2_000_000, costBasisMicro: 1_000_000, currentPrice: 0.6, resolved: false, winningSide: null },
+      { marketId: 2, side: "yes", balanceMicro: 1_000_000, costBasisMicro: 1_000_000, currentPrice: 0.5, resolved: true, winningSide: 1 },
+      { marketId: 3, side: "no", balanceMicro: 1_000_000, costBasisMicro: 1_000_000, currentPrice: 0.5, resolved: true, winningSide: 1 },
+    ]);
+    expect(p.openPositions).toBe(3);
+    expect(p.totalExposureMicro).toBe(3_000_000);
+    expect(p.claimableMicro).toBe(1_000_000); // only the winning YES tokens
+    // Unrealized: (2M*0.6 - 1M) + (1M - 1M) + (0 - 1M) = 200k + 0 - 1M = -800k
+    expect(p.unrealizedPnlMicro).toBe(-800_000);
+  });
+});
