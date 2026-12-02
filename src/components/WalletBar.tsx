@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { ALL_WALLETS } from "@/lib/wallet/demo-wallets";
 import { useWallet } from "@/components/WalletProvider";
 import { formatHumanUsdc, shortAddress } from "@/lib/utils/format";
@@ -27,6 +28,49 @@ export function WalletBar() {
     isExternal,
     externalWalletName,
   } = useWallet();
+  // First paint: before any demo wallet is ready, the header shows a slim
+  // one-line affordance instead of the full switcher with provisioning /
+  // loading text, so the hero below it can breathe. The full switcher is
+  // one tap away ("Wallet options") and appears on its own once the wallet
+  // is ready. Visuals only — switching, balances, SIWS and the burner
+  // fallback are untouched.
+  const [expanded, setExpanded] = useState(false);
+  const compact = !isExternal && status !== "ready" && !expanded;
+
+  if (compact) {
+    const note =
+      status === "error"
+        ? "Demo wallet setup hit a snag"
+        : status === "funding"
+          ? "Topping up test funds…"
+          : "Setting up your Devnet wallet…";
+    return (
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-2.5">
+        <p className="flex min-w-0 items-center gap-2 text-sm text-slate-400">
+          <span
+            aria-hidden
+            className={cn(
+              "h-2 w-2 shrink-0 rounded-full",
+              status === "error" ? "bg-amber-400" : "animate-pulse bg-green-400 motion-reduce:animate-none",
+            )}
+          />
+          <span className="truncate">
+            <span className="font-medium text-slate-200">Demo wallet</span>
+            <span className="text-slate-500"> · </span>
+            {note}
+          </span>
+        </p>
+        <button
+          type="button"
+          onClick={() => setExpanded(true)}
+          aria-expanded="false"
+          className="shrink-0 rounded-lg border border-slate-500/30 px-2 py-1.5 text-xs text-slate-200 hover:border-green-400/50 hover:text-green-300"
+        >
+          Wallet options
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -101,6 +145,16 @@ export function WalletBar() {
         >
           Refresh
         </button>
+        {!isExternal && status !== "ready" ? (
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            aria-expanded="true"
+            className="rounded-lg border border-slate-500/30 px-2 py-1.5 text-xs text-slate-200 hover:border-green-400/50 hover:text-green-300"
+          >
+            Hide
+          </button>
+        ) : null}
       </div>
 
       {isExternal ? (

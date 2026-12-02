@@ -171,7 +171,27 @@ export default function Home() {
           </Link>
         </div>
         {loading ? (
-          <p className="mt-4 text-sm text-slate-400">Loading live markets from Devnet…</p>
+          // Neutral skeleton cards while the first fetch is in flight —
+          // same grid and card shape as the loaded list, no figures.
+          <div
+            aria-busy="true"
+            aria-label="Loading markets"
+            className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+          >
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div
+                key={i}
+                className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5"
+              >
+                <div className="h-5 w-3/4 animate-pulse rounded bg-slate-500/30 motion-reduce:animate-none" />
+                <div className="mt-4 flex items-end justify-between gap-3">
+                  <div className="h-8 w-16 animate-pulse rounded bg-slate-500/30 motion-reduce:animate-none" />
+                  <div className="h-8 w-16 animate-pulse rounded bg-slate-500/30 motion-reduce:animate-none" />
+                </div>
+                <div className="mt-4 h-2 w-full animate-pulse rounded bg-slate-500/20 motion-reduce:animate-none" />
+              </div>
+            ))}
+          </div>
         ) : error ? (
           <EmptyState
             title="Could not load markets"
@@ -225,7 +245,8 @@ export default function Home() {
         )}
       </section>
 
-      {/* Live activity */}
+      {/* Live activity — recent verified trades from across MirrorMarkets
+          (platform-wide, not just traders you follow). */}
       <section>
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="text-xl font-bold tracking-tight text-slate-50">Live activity</h2>
@@ -233,8 +254,11 @@ export default function Home() {
             Copy trading →
           </Link>
         </div>
+        <p className="mt-1 text-sm text-slate-400">
+          Recent verified trades from across MirrorMarkets.
+        </p>
         <div className="mt-5">
-          <FeedList items={feedItems} loading={feedLoading} />
+          <FeedList items={feedItems} loading={feedLoading} scope="platform" />
         </div>
       </section>
     </div>

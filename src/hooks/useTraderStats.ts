@@ -29,12 +29,17 @@ export interface TraderStats {
 
 export function useTraderStats(walletAddress: string | null) {
   const [stats, setStats] = useState<TraderStats | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Honest first paint: when an address is present a fetch starts on mount,
+  // so loading starts true — the card must show a skeleton, never a
+  // "no history" empty state, before the fetch has completed. With no
+  // address there is nothing to fetch, so loading starts false.
+  const [loading, setLoading] = useState(() => walletAddress !== null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!walletAddress) {
       setStats(null);
+      setLoading(false);
       return;
     }
     if (!supabaseConfigured()) {
@@ -55,6 +60,9 @@ export function useTraderStats(walletAddress: string | null) {
         sampleSufficient: false,
         hasHistory: false,
       });
+      // No fetch runs in chain-only mode: clear the initial loading state
+      // so the card can honestly say there is no verified history yet.
+      setLoading(false);
       return;
     }
     setLoading(true);

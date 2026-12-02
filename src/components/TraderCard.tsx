@@ -95,7 +95,21 @@ export function TraderCard({ trader }: { trader: TraderCardData }) {
       )}
 
       {loading ? (
-        <p className="mt-4 text-sm text-slate-400">Loading stats…</p>
+        // Neutral skeleton while the fetch is in flight: no figures, no
+        // "insufficient data" claim — that text only appears after a fetch
+        // has completed AND confirmed no verified history.
+        <div
+          aria-busy="true"
+          aria-label="Loading trader stats"
+          className="mt-4 grid grid-cols-3 gap-2 text-center"
+        >
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="rounded-lg bg-[#0A1128] px-2 py-2.5">
+              <div className="mx-auto h-2.5 w-12 animate-pulse rounded bg-slate-500/30 motion-reduce:animate-none" />
+              <div className="mx-auto mt-2 h-4 w-14 animate-pulse rounded bg-slate-500/30 motion-reduce:animate-none" />
+            </div>
+          ))}
+        </div>
       ) : !stats?.hasHistory ? (
         <p className="mt-4 text-sm text-slate-500">
           Insufficient data — no verified trade history yet.

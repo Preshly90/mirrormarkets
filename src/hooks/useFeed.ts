@@ -26,12 +26,18 @@ export interface FeedItem {
 
 export function useFeed(followingIds: string[] | null, limit = 50) {
   const [items, setItems] = useState<FeedItem[]>([]);
-  const [loading, setLoading] = useState(false);
+  // Honest first paint: a fetch starts on mount, so loading starts true —
+  // the feed must show a loading state, never the "no activity" empty state,
+  // before the fetch has completed.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     if (!supabaseConfigured()) {
       setItems([]);
+      // No fetch runs in chain-only mode: clear the initial loading state
+      // so the feed can honestly show its empty state.
+      setLoading(false);
       return;
     }
     setLoading(true);
