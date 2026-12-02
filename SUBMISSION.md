@@ -123,8 +123,11 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
   limits: the verifier does not prove fair pricing (quoted `expectedOut` is
   not equality-checked — on-chain accrual moves realised price), inspects
   top-level instructions only, and trusts the configured RPC for balances.
-  Live devnet verification of the fixed paths is in progress (fresh-market
-  copy flow, oversized-copy rejection, non-swap/non-claim rejection,
-  losing-only claim + recompute, idempotent re-runs).
+  Live devnet verification of the fixed paths PASSED 2026-12-02 ~04:50 WAT
+  (see docs/TRACTION.md): full copy flow with exactly one follower trade +
+  one executed event, oversized-copy rejection (both proposal and settings
+  caps), non-swap/non-claim rejection with decoded-instruction errors,
+  losing-only claim settling at 0 and surviving recompute, idempotent
+  re-runs (created:false / 409, no duplicates).
 - Beginner-friendly trade panel live since 2026-12-02 (plain-language errors,
   pre-flight SOL check, corrected average price, YES/NO explainers).

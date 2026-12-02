@@ -149,6 +149,37 @@ settlement: zero balances, realised P&L preserved; 2 new unit tests,
 76/76 green), and the two position rows were repaired to the claim
 settlements. Future recomputes preserve claimed settlements.
 
+## QA audit devnet verification round — 2026-12-02 ~04:50 WAT
+
+All audit items 4–9 PASS live on devnet (scripts `scripts/audit-verify-round.ts` /
+`scripts/audit-verify-round2.ts`; round 1 tripped on a verification-method
+artifact — `copy_events` has no anon SELECT policy, so event state must be
+checked via `GET /api/copy/opportunities`, not anon REST — and was re-run
+clean in round 2). Devnet + mock USDC only.
+
+| Audit item | Result | Evidence |
+|---|---|---|
+| 4 — full copy flow | PASS | Fresh 360s market #49009518221096; A bought YES 5 mUSDC, record 201 + copy event created (proposed 2,500,000); B copied 2.5 mUSDC, record 201, execute 200; exactly 1 follower trade row + 1 `executed` event |
+| 5 — oversized copy | PASS | B swapped 4 mUSDC, execute with 4,000,000 → 400 "exceeds the proposed copy amount 2500000"; with max_per_trade lowered to 1,000,000, execute 2,500,000 → 400 "exceeds the max per trade"; event stayed pending, 0 trade rows for the oversized sig |
+| 6 — non-swap tx to trades/record | PASS | Builder createMarket tx submitted as a swap → 400 "no swap instruction … (decoded: initialize_market, deposit_liquidity)", 0 rows |
+| 7 — non-claim tx to claims/record | PASS | A's swap submitted as a claim → 400 "no claim_winnings instruction … (decoded: swap)", 0 rows |
+| 8 — losing-only claim + recompute | PASS | Fresh market #134024729579779, A bought YES, resolved NO, claim recorded 201 `claimedMicro: 0`; position zeroed, realised −5,000,000, claimed=true; recompute 200, position unchanged |
+| 9 — idempotent re-runs | PASS | Re-record B's copy trade → 200 `created:false`, still 1 row; re-execute the event → 409 "already been executed", still 1 executed event |
+| 1 — burner funding | Known limitation, not re-tested | pm-AMM faucet dispenses 0 SOL; fresh burner cannot trade |
+| 2 — market create + quotes | PASS (via item 4) | Fresh markets created + quoted live via official `quoteSwap` before each swap |
+| 3 — YES/NO buys, two wallets | Previously verified | Original rehearsal (above) |
+
+Fresh markets this round: #49009518221096 (item 4+9, copy executed),
+#229038059025531 (item 5, event still pending — B holds 4 mUSDC YES unrecorded),
+#134024729579779 (item 8, resolved NO, claimed 0), #8407003223445 (round-1 item 4,
+aborted on the REST artifact, event left pending on an expired market). Spend:
+builder 0.1112 SOL / 39.735 mUSDC (4 markets seeded); A 0.0045 SOL / 20.0 mUSDC;
+B 0.0030 SOL / 6.5 mUSDC. Copy settings B→A now exist (created via the API
+with B's SIWS session: 50% / 5 mUSDC max per trade / 25 mUSDC max exposure /
+Crypto / enabled) — required for copy events to be created at all. Two orphan
+pending copy events sit on expired/resolved markets (harmless; any execute
+attempt would mark them expired).
+
 ## Claims table + seeding with SIWS auth (QA audit fixes, 2026-12-02)
 
 The audit's Finding 8 fix is now in place: a `claims` table
