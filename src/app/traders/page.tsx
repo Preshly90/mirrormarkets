@@ -15,7 +15,7 @@ import { supabaseConfigured } from "@/lib/config";
  * stats are invented for them.
  */
 export default function TradersPage() {
-  const { publicKey, switchWallet, identity } = useWallet();
+  const { publicKey, switchWallet, identity, isExternal } = useWallet();
   const [profiles, setProfiles] = useState<TraderCardData[] | null>(null);
   const [loadingProfiles, setLoadingProfiles] = useState(false);
 
@@ -104,7 +104,13 @@ export default function TradersPage() {
                   key={w.id}
                   type="button"
                   onClick={() => switchWallet(w.id)}
-                  className="min-h-[40px] rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300"
+                  disabled={isExternal}
+                  title={
+                    isExternal
+                      ? "Disconnect your connected wallet (top right) to switch demo wallets"
+                      : undefined
+                  }
+                  className="min-h-[40px] rounded-lg border border-slate-500/30 px-3 py-2 text-sm text-slate-200 hover:border-green-400/50 hover:text-green-300 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   Switch to {w.label}
                   {identity.id === w.id ? " ✓" : ""}

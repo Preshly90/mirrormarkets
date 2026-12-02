@@ -16,10 +16,8 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AnchorProvider } from "@anchor-lang/core";
 import { useWallet } from "@/components/WalletProvider";
 import { getConnection } from "@/lib/solana/connection";
-import { keypairWallet, loadOrCreateBurner } from "@/lib/predict/burner";
 import {
   ORACLE_DEFAULTS,
   PYTH_FEEDS,
@@ -53,7 +51,7 @@ const DURATIONS = [
 ];
 
 export default function CreateOraclePage() {
-  const { identity, publicKey, status } = useWallet();
+  const { identity, publicKey, status, provider } = useWallet();
   const [asset, setAsset] = useState<OracleAsset>("SOL");
   const [name, setName] = useState("");
   const [operator, setOperator] = useState<OracleOperator>("above");
@@ -129,16 +127,14 @@ export default function CreateOraclePage() {
       setError(errors.join(" "));
       return;
     }
-    if (!publicKey || status !== "ready") {
-      setError("Connect (or fund) your burner wallet first — the WalletBar above shows its status.");
+    if (!publicKey || status !== "ready" || !provider) {
+      setError("Connect a wallet first — the WalletBar above shows its status.");
       return;
     }
     setSubmitting(true);
     try {
-      const keypair = loadOrCreateBurner(identity.storageKey);
-      const provider = new AnchorProvider(getConnection(), keypairWallet(keypair), {
-        commitment: "confirmed",
-      });
+      // Signs with the active wallet: the burner keypair, or the connected
+      // adapter wallet (Phantom / Solflare / Backpack) when one is connected.
       const created = await createOracleMarket(provider, input);
       setResult(created);
     } catch (e) {

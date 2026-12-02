@@ -9,10 +9,24 @@ import { cn } from "@/lib/utils/cn";
  * WalletBar — active-wallet switcher (demo A/B/C + personal burner), address
  * and balances, and the Try Demo action. Switching wallets only changes the
  * active signer; it never moves funds and never signs for another wallet.
+ *
+ * While an external wallet is connected (Phantom / Solflare / Backpack), the
+ * switcher shows that wallet as the active signer and burner switching is
+ * disabled — switching back to a burner happens via Disconnect on the
+ * Connect button in the header.
  */
 export function WalletBar() {
-  const { identity, publicKey, balances, status, error, switchWallet, refresh } =
-    useWallet();
+  const {
+    identity,
+    publicKey,
+    balances,
+    status,
+    error,
+    switchWallet,
+    refresh,
+    isExternal,
+    externalWalletName,
+  } = useWallet();
 
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-slate-500/20 bg-[#0B1220] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
@@ -20,20 +34,26 @@ export function WalletBar() {
         <label htmlFor="wallet-switch" className="text-xs font-medium uppercase tracking-wide text-slate-400">
           Wallet
         </label>
-        <select
-          id="wallet-switch"
-          value={identity.id}
-          onChange={(e) =>
-            switchWallet(e.target.value as (typeof ALL_WALLETS)[number]["id"])
-          }
-          className="rounded-lg border border-slate-500/30 bg-[#151D32] px-2 py-2 text-sm text-slate-100"
-        >
-          {ALL_WALLETS.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.label} — {w.role}
-            </option>
-          ))}
-        </select>
+        {isExternal ? (
+          <span className="rounded-lg border border-green-400/30 bg-green-400/10 px-2 py-2 text-sm font-medium text-green-300">
+            Connected wallet{externalWalletName ? ` (${externalWalletName})` : ""}
+          </span>
+        ) : (
+          <select
+            id="wallet-switch"
+            value={identity.id}
+            onChange={(e) =>
+              switchWallet(e.target.value as (typeof ALL_WALLETS)[number]["id"])
+            }
+            className="rounded-lg border border-slate-500/30 bg-[#151D32] px-2 py-2 text-sm text-slate-100"
+          >
+            {ALL_WALLETS.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.label} — {w.role}
+              </option>
+            ))}
+          </select>
+        )}
         {publicKey ? (
           <span className="font-mono text-sm text-slate-300" title={publicKey.toBase58()}>
             {shortAddress(publicKey.toBase58())}
@@ -83,6 +103,13 @@ export function WalletBar() {
         </button>
       </div>
 
+      {isExternal ? (
+        <p className="text-xs leading-relaxed text-slate-400 sm:w-full">
+          Signing with your connected Devnet wallet — balances are read-only here, no
+          faucet top-up. Disconnect from the Connect button above to return to the demo
+          wallets.
+        </p>
+      ) : null}
       {error ? (
         <p className="text-xs leading-relaxed text-amber-300 sm:w-full">
           Wallet notice: {error} — trading may still work if the faucet funded this wallet

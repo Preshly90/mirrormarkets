@@ -7,6 +7,13 @@ import { RPC_URL } from "@/lib/predict/constants";
 
 let connection: Connection | null = null;
 
+/**
+ * The RPC endpoint the shared connection uses. Single source of truth for
+ * the devnet URL — the wallet-adapter ConnectionProvider reuses this exact
+ * endpoint instead of hard-coding a second one.
+ */
+export const RPC_ENDPOINT = RPC_URL;
+
 /** The shared devnet connection (commitment: confirmed). */
 export function getConnection(): Connection {
   if (!connection) {

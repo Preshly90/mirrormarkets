@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import "./globals.css";
+import { ConnectWalletButton } from "@/components/ConnectWalletButton";
+import { SolanaWalletProvider } from "@/components/SolanaWalletProvider";
 import { WalletProvider } from "@/components/WalletProvider";
 import { WalletBar } from "@/components/WalletBar";
 import { Disclaimer } from "@/components/Disclaimer";
@@ -39,33 +41,41 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <WalletProvider>
-          <header className="sticky top-0 z-40 border-b border-slate-500/20 bg-[#0B1220]/90 backdrop-blur">
-            <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
-              <Link href="/" className="flex items-baseline gap-2">
-                <span className="text-xl font-bold tracking-tight text-slate-50">
-                  Mirror<span className="text-green-400">Markets</span>
-                </span>
-                <span className="hidden rounded-full border border-slate-500/30 px-2 py-0.5 text-[11px] text-slate-400 sm:inline">
-                  Solana Devnet · mUSDC play money
-                </span>
-              </Link>
-              <nav className="flex flex-wrap items-center gap-1 text-sm">
-                {NAV.map((item) => (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
-                  >
-                    {item.label}
-                  </Link>
-                ))}
-              </nav>
-            </div>
-            <div className="mx-auto max-w-6xl px-4 pb-3">
-              <WalletBar />
-            </div>
-          </header>
+        <SolanaWalletProvider>
+          <WalletProvider>
+            <header className="sticky top-0 z-40 border-b border-slate-500/20 bg-[#0B1220]/90 backdrop-blur">
+              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
+                <Link href="/" className="flex items-baseline gap-2">
+                  <span className="text-xl font-bold tracking-tight text-slate-50">
+                    Mirror<span className="text-green-400">Markets</span>
+                  </span>
+                  <span className="hidden rounded-full border border-slate-500/30 px-2 py-0.5 text-[11px] text-slate-400 sm:inline">
+                    Solana Devnet · mUSDC play money
+                  </span>
+                </Link>
+                <nav className="flex flex-wrap items-center gap-1 text-sm">
+                  {NAV.map((item) => (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
+                    >
+                      {item.label}
+                    </Link>
+                  ))}
+                </nav>
+                <div className="ml-auto flex items-center gap-2">
+                  <span className="hidden text-[11px] leading-tight text-slate-400 md:inline">
+                    Devnet only —<br />
+                    connect a Devnet wallet
+                  </span>
+                  <ConnectWalletButton />
+                </div>
+              </div>
+              <div className="mx-auto max-w-6xl px-4 pb-3">
+                <WalletBar />
+              </div>
+            </header>
 
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">{children}</main>
 
@@ -80,7 +90,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </p>
             </div>
           </footer>
-        </WalletProvider>
+          </WalletProvider>
+        </SolanaWalletProvider>
       </body>
     </html>
   );

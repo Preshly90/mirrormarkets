@@ -7,9 +7,14 @@
  * another wallet.
  */
 export interface DemoWalletIdentity {
-  id: "demo-a" | "demo-b" | "demo-c" | "burner";
+  id: "demo-a" | "demo-b" | "demo-c" | "burner" | "external";
   label: string;
   role: string;
+  /**
+   * localStorage key for the burner keypair. Empty for "external": a
+   * connected adapter wallet has no burner key — never pass this to
+   * loadOrCreateBurner.
+   */
   storageKey: string;
   /**
    * Fixed Devnet address for this demo wallet. Set for the three rehearsal

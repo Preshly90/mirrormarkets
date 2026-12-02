@@ -19,7 +19,7 @@ import { formatHumanUsdc, shortAddress } from "@/lib/utils/format";
 export default function Home() {
   const { markets, loading, error, updatedAt, refresh } = useMarkets();
   const { items: feedItems, loading: feedLoading } = useFeed(null);
-  const { identity, publicKey, balances, status, switchWallet } = useWallet();
+  const { identity, publicKey, balances, status, switchWallet, isExternal } = useWallet();
   const [demoStarted, setDemoStarted] = useState(false);
 
   const active = markets.filter((m) => m.status === "active");
@@ -49,7 +49,13 @@ export default function Home() {
           <button
             type="button"
             onClick={tryDemo}
-            className="min-h-[48px] w-full rounded-lg bg-green-500 px-7 py-3.5 text-base font-semibold text-white shadow-lg shadow-green-500/25 transition hover:bg-green-600 sm:w-auto"
+            disabled={isExternal}
+            title={
+              isExternal
+                ? "Disconnect your connected wallet (top right) to use the demo wallet"
+                : undefined
+            }
+            className="min-h-[48px] w-full rounded-lg bg-green-500 px-7 py-3.5 text-base font-semibold text-white shadow-lg shadow-green-500/25 transition hover:bg-green-600 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
           >
             Try Demo — get a test wallet
           </button>
@@ -61,7 +67,7 @@ export default function Home() {
           </Link>
         </div>
 
-        {demoStarted ? (
+        {demoStarted && !isExternal ? (
           <div className="mx-auto mt-7 max-w-md rounded-2xl border border-green-400/30 bg-green-400/5 px-5 py-4 text-left text-sm shadow-lg shadow-black/20">
             <p className="font-semibold text-green-300">
               Demo wallet ready — {identity.label}
