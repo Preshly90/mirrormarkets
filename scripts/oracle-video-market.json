@@ -1,0 +1,19 @@
+{
+  "createdAt": "2026-12-02T09:41:58.919Z",
+  "solPriceAtCreation": 72.37985862000001,
+  "targetUsd": 68.76,
+  "expectedOutcome": "yes",
+  "feedId": "0xef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
+  "market": {
+    "marketId": 159007109036723,
+    "marketPda": "Ft6vvg6LfYMVZKwrqrLXXdPw5K6nrUJwdbvwEP2axmpn",
+    "configPda": "82ogHru9ottAxtb9h1eoJdkGagBpGp8jYD7moW3SAEuG",
+    "authorityPda": "BVdsMUfDVBPM4NNsxBdUXNKgcQrSha5kzvH8BbvWJymS",
+    "createSignature": "qdwum6xnWHDZoXccfdQD2aNoSV8VfDVNMq3AwAb421p1Nw8xbfaihr35PEtKzmZCKqr84DCTFA9MzYWwfJ88WZG",
+    "depositSignature": "5MqHTQwv4m9KL39GitbfNLYmNbjmApUNfpLQiLgHHrNUN1NbMyyaGDs1BLeguLFbzkLCipaGbPeSuvd3mbrCauWo",
+    "seedMusdc": 10,
+    "durationSecs": 3600,
+    "expiryUnix": 1796208118,
+    "expiryIso": "2026-12-02T10:41:58.000Z"
+  }
+}

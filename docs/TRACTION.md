@@ -290,3 +290,18 @@ Wrapper program `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`, SOL/USD feed `ef
 - **Sync route — VERIFIED LIVE (after redeploy):** the fix + demo were pushed (commit `5550c070`, remote HEAD verified, all blobs match) and Vercel auto-deployed. `POST https://mirrormarkets.vercel.app/api/markets/sync-oracle` now returns `{"synced":2,"settled":0,"marketIds":[158856991544400,166534357407595]}`. Supabase `oracle_markets` (ref `vbujjdfmpxicmspgwjgt`) now holds **2 rows**, both `status: settled` with on-chain-matching values: #166534357407595 outcome yes, observed 7273000121 expo -8, settle_slot 528596485, fallback false; #158856991544400 outcome no, observed 7274410346 expo -8, settle_slot 528597000, fallback false. The earlier 502 was the stale pre-fix decoder; it is resolved by the redeploy.
 - **Balances (end of run):** builder SOL 13.215834325, mUSDC 850.39 (was 14.08595615 / 870.39 before the upgrade — deploy/extend fees + 20 mUSDC seed liquidity); A SOL 1.9939042, mUSDC 984.134296; B untouched (SOL 0.9969621, mUSDC 994.143262).
 - **Still unverified:** the Hermes pull path (no Pyth API key exists) and the timeout-fallback path — out of scope for this run, as instructed. Oracle settlement IS now operational on-chain via the push path (create → trade → settle → claim all verified with real signatures above) and indexed live via the sync route.
+
+## Video-demo markets — 2026-12-02T09:08:02.516Z
+
+- Builder: `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`
+- Live SOL/USD push at creation: $72.7126 (15s old)
+- Market #20657844745389 "Will SOL trade above $73 in the next 2 hours?" (7200s, expires 2026-12-02T11:07:55.000Z) — PDA `G6x4WV7zbVXwWQvXgGQ7ReqaNMbDy8KcyTAqbUQbXRZk` — [create tx](https://solscan.io/tx/4zmEVzsA98eqEbU6ivdrWwMVwbSssR66b19W2oaLv33FwZfr8s3PhHsNkcTAqA1EPz5TLGM5o97nuApyZJmkSiT6?cluster=devnet) — verified err null, status active via listMarkets
+- Market #133803455405395 "Will BTC close above $100,000 in the next 2 hours?" (7200s, expires 2026-12-02T11:08:01.000Z) — PDA `44w46BVGbghVzehN2A6vW55UZb8nwae6ZxLQ8kMPzNtb` — [create tx](https://solscan.io/tx/sj9KnbPmNkkLq3RkULuDVdxcrs3FqKpVhUTaRpDjKUWL5vjEjw5iV4cpohj1uSqiRewKDLjgQsbEcYgKrBwcfdw?cluster=devnet) — verified err null, status active via listMarkets
+- Seed liquidity: 10 mUSDC per market (20 mUSDC total)
+
+## Video oracle market — 2026-12-02T09:41:58.921Z
+
+- Market #159007109036723 "Will SOL/USD trade above $68.76 at expiry?" (oracle-settled, 1h)
+- PDA `Ft6vvg6LfYMVZKwrqrLXXdPw5K6nrUJwdbvwEP2axmpn`, create sig `qdwum6xnWHDZoXccfdQD2aNoSV8VfDVNMq3AwAb421p1Nw8xbfaihr35PEtKzmZCKqr84DCTFA9MzYWwfJ88WZG`, deposit sig `5MqHTQwv4m9KL39GitbfNLYmNbjmApUNfpLQiLgHHrNUN1NbMyyaGDs1BLeguLFbzkLCipaGbPeSuvd3mbrCauWo` (10 mUSDC seed)
+- SOL/USD push at creation: $72.3799, target $68.76, expected outcome YES
+- Expiry: 2026-12-02T10:41:58.000Z
