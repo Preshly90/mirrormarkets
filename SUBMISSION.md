@@ -101,13 +101,23 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
   MirrorMarkets. Not mainnet-ready; do not use with real funds.
 - Try Demo burner wallets receive 1,000 mUSDC from the faucet but 0 SOL, so a
   fresh burner cannot pay transaction fees until it gets devnet SOL. The
-  pre-funded demo wallets (Trader A, B, C) are the workaround, and the trade
-  panel warns plainly when a wallet has too little SOL.
-- Rehearsal trades are now seeded in Supabase (2026-12-02 ~03:20 WAT) from
-  the verified on-chain log via the app's own verified-trades API: 3 trades
-  (Trader A ×2, Trader B copy ×1), 2 claims, stats recomputed. Trader A
-  shows 2/2 correct, +5.53 mUSDC realised (+55.3% ROI); Trader B 1/1,
-  +0.64 mUSDC (+25.7% ROI). Seeding fidelity note: in-app claim payouts are
+  WalletBar's Trader A/B/C entries are fresh per-browser wallets (not the
+  profiled rehearsal wallets with the same names), and they also hold 0 SOL,
+  so the trade panel's suggested remedy ("switch to a pre-funded demo wallet")
+  does not resolve the block in the browser. A formal 10-step browser
+  walkthrough on 2026-12-02 ~03:57 WAT confirmed steps 1–5, 7 and 10 pass but
+  step 6 (leader trade) and step 8 (copy) cannot run in the browser until a
+  wallet holds devnet SOL. The on-chain copy flow itself is verified
+  separately via scripts (see below); a SOL top-up path for browser wallets
+  is still needed before judges can run the full demo.
+- Rehearsal trades are seeded in Supabase (2026-12-02 ~03:20 WAT) from
+  the verified on-chain log via the app's own verified-trades API, and the
+  QA verification round added further real trades the same night: 8 trades
+  total (Trader A ×6, Trader B ×2), 3 claims, stats recomputed. Trader A
+  shows 1/2 resolved correct, +0.53 mUSDC realised (+1.75% ROI); Trader B
+  1/1, +0.64 mUSDC (+12.9% ROI). (A's figures include the verification
+  round's deliberate losing-only claim test: 5 mUSDC in, resolved NO,
+  claimed 0.) Seeding fidelity note: in-app claim payouts are
   computed from the trades' expected token out (15,525,618 / 3,143,424
   micro), while the on-chain balance changes were 15,523,099 / 3,143,300 —
   deltas of 2,519 / 124 micro from quote-vs-actual execution, the same gap
@@ -123,7 +133,7 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
   limits: the verifier does not prove fair pricing (quoted `expectedOut` is
   not equality-checked — on-chain accrual moves realised price), inspects
   top-level instructions only, and trusts the configured RPC for balances.
-  Live devnet verification of the fixed paths PASSED 2026-12-02 ~04:50 WAT
+  Live devnet verification of the fixed paths PASSED 2026-12-02 ~03:50 WAT
   (see docs/TRACTION.md): full copy flow with exactly one follower trade +
   one executed event, oversized-copy rejection (both proposal and settings
   caps), non-swap/non-claim rejection with decoded-instruction errors,
