@@ -100,16 +100,17 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
 - No external audit — neither PREDICT (per its own documentation) nor
   MirrorMarkets. Not mainnet-ready; do not use with real funds.
 - Try Demo burner wallets receive 1,000 mUSDC from the faucet but 0 SOL, so a
-  fresh burner cannot pay transaction fees until it gets devnet SOL. The
-  WalletBar's Trader A/B/C entries are fresh per-browser wallets (not the
-  profiled rehearsal wallets with the same names), and they also hold 0 SOL,
-  so the trade panel's suggested remedy ("switch to a pre-funded demo wallet")
-  does not resolve the block in the browser. A formal 10-step browser
-  walkthrough on 2026-12-02 ~03:57 WAT confirmed steps 1–5, 7 and 10 pass but
-  step 6 (leader trade) and step 8 (copy) cannot run in the browser until a
-  wallet holds devnet SOL. The on-chain copy flow itself is verified
-  separately via scripts (see below); a SOL top-up path for browser wallets
-  is still needed before judges can run the full demo.
+  fresh burner cannot pay transaction fees until it gets devnet SOL. Judges
+  get their own devnet SOL for the wallet address shown (faucet.solana.com
+  or devnetfaucet.org, ~0.01 SOL is plenty); the trade panel warns plainly
+  when a wallet has too little SOL. The WalletBar's Trader A/B/C entries are
+  fresh per-browser wallets (not the profiled rehearsal wallets with the same
+  names), and they also hold 0 SOL, so the trade panel's suggested remedy
+  ("switch to a pre-funded demo wallet") does not resolve the block in the
+  browser. A formal 10-step browser walkthrough on 2026-12-02 ~03:57 WAT
+  confirmed steps 1–5, 7 and 10 pass but step 6 (leader trade) and step 8
+  (copy) cannot run in the browser until a wallet holds devnet SOL. The
+  on-chain copy flow itself is verified separately via scripts (see below).
 - Rehearsal trades are seeded in Supabase (2026-12-02 ~03:20 WAT) from
   the verified on-chain log via the app's own verified-trades API, and the
   QA verification round added further real trades the same night: 8 trades

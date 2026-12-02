@@ -10,7 +10,13 @@
 > - **C — Trader C** — second trader, for comparison
 >
 > **Before you start:** open the app, confirm the WalletBar shows a wallet with an
-> mUSDC balance (Try Demo provisions one and the faucet tops it up). All tokens are
+> mUSDC balance (Try Demo provisions one and the faucet tops it up). **You also
+> need devnet SOL in that wallet before you can trade — the faucet tops up mUSDC
+> only, never SOL, and every trade needs a little SOL for the network fee.**
+> Get free devnet SOL yourself for the wallet address shown in the WalletBar
+> (about 0.01 SOL is plenty): https://faucet.solana.com or
+> https://devnetfaucet.org. Until the wallet holds SOL, "Sign & swap" will
+> refuse with a plain message saying so. All tokens are
 > mock USDC (mUSDC) with no monetary value. Markets resolve at their creator's
 > discretion; there is no oracle. Neither PREDICT nor MirrorMarkets has an external
 > audit; this is a Devnet demo, not mainnet-ready.
@@ -192,9 +198,13 @@ the Trader A profile, and Portfolio for the switched wallet shows none of the
 recorded history (step 9 partial). The fixed addresses in
 `src/lib/wallet/demo-wallets.ts` are used for stats/display only.
 
-**What the demo needs before judges run it (decision for the user):** a way for a
-browser wallet to hold devnet SOL (e.g. a "top up SOL" path funded from the builder
-wallet, or documented manual faucet steps for the address shown), and a rewrite of
-this doc so the judge flow matches the real wallet model (per-browser demo wallets
-vs the profiled rehearsal wallets). Do not claim the 10-step demo is executable
-until both are resolved and the walkthrough passes end to end.
+**What the demo needs before judges run it (decision recorded 2026-12-02 ~06:13
+WAT — judges get their own devnet SOL):** the "Before you start" section above
+now tells judges to fund their own wallet with devnet SOL from a faucet
+(faucet.solana.com or devnetfaucet.org) before trading. A SOL top-up path funded
+from the builder wallet was considered and NOT chosen. Still open: the WalletBar
+demo wallets are fresh per-browser keypairs, not the profiled rehearsal wallets,
+so this doc's "switch to Trader A" steps need rewriting to match the real wallet
+model (a browser trade will not attribute to the Trader A profile). Do not claim
+the 10-step demo is executable until that rewrite is done and the walkthrough
+passes end to end with a SOL-funded browser wallet.
