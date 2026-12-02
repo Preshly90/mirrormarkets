@@ -37,6 +37,7 @@ export async function POST(req: NextRequest) {
   // 1. Verify on-chain FIRST. Nothing is recorded on a failed verification.
   const verification = await verifyTransaction(getConnection(), signature, {
     expectedSigner: walletAddress,
+    expected: { operation: "claim", marketId },
   });
   if (!verification.ok) {
     return err(`Transaction verification failed: ${verification.error}`, 400);

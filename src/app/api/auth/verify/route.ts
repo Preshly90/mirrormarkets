@@ -37,12 +37,20 @@ export async function POST(req: NextRequest) {
     return err("Signature does not verify for this wallet and nonce.", 400);
   }
 
-  // Single-use: mark the nonce used before minting the session.
-  const { error: usedError } = await sb
+  // Single-use, consumed atomically: the UPDATE only matches a nonce that
+  // is still unused and unexpired, so two concurrent verifies of the same
+  // nonce cannot both succeed — exactly one UPDATE matches one row. The
+  // loser sees zero rows and is rejected below.
+  const { data: consumed, error: usedError } = await sb
     .from("auth_nonces")
     .update({ used: true })
-    .eq("id", nonceRow.id);
+    .eq("id", nonceRow.id)
+    .eq("used", false)
+    .gt("expires_at", new Date().toISOString())
+    .select("id")
+    .maybeSingle();
   if (usedError) return err(`Could not consume nonce: ${usedError.message}`, 500);
+  if (!consumed) return err("Nonce not found or already used.", 400);
 
   const { error: profileError } = await sb.from("profiles").upsert(
     { id: walletUuid(walletAddress), wallet_address: walletAddress },

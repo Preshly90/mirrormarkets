@@ -75,14 +75,50 @@ describe("computeClaimSettlement", () => {
     ).toBeNull();
   });
 
-  it("returns null when nothing is winnable", () => {
-    // Losing side only: payout would be 0, so there is nothing to record.
-    expect(
-      computeClaimSettlement(
-        [row({ side: "no", no_balance_micro: 2_000_000, cost_basis_micro: 1_000_000 })],
-        1,
-      ),
-    ).toBeNull();
+  it("settles a losing-only position at zero payout: rows claimed, zeroed, loss realised (Finding 7)", () => {
+    // The on-chain claim burned the losing tokens for 0 payout; the index
+    // must still settle the rows instead of leaving the old position shown.
+    const settlement = computeClaimSettlement(
+      [row({ side: "no", no_balance_micro: 2_000_000, cost_basis_micro: 1_000_000 })],
+      1,
+    );
+    expect(settlement?.payoutMicro).toBe(0);
+    expect(settlement?.updates).toEqual([
+      {
+        id: "row-1",
+        claimed: true,
+        yes_balance_micro: 0,
+        no_balance_micro: 0,
+        cost_basis_micro: 0,
+        realized_pnl_micro: -1_000_000, // 0 payout - 1,000,000 cost
+      },
+    ]);
+  });
+
+  it("a zero-payout settlement survives a later recompute (Finding 7 + settleRebuiltPosition)", () => {
+    const settlement = computeClaimSettlement(
+      [row({ side: "no", no_balance_micro: 2_000_000, cost_basis_micro: 1_000_000 })],
+      1,
+    );
+    expect(settlement).not.toBeNull();
+    // The settled row as stored after applying the settlement's update.
+    const settledRow = row({
+      side: "no",
+      yes_balance_micro: 0,
+      no_balance_micro: 0,
+      cost_basis_micro: 0,
+      realized_pnl_micro: settlement!.updates[0].realized_pnl_micro,
+      claimed: true,
+    });
+    // A recompute rebuilds the pre-claim balance from the trades alone...
+    const rebuilt = { yesBalance: 0, noBalance: 2_000_000, costBasis: 1_000_000, realizedPnl: 0 };
+    // ...but the claimed row keeps its settled state: zeroed, loss kept.
+    expect(settleRebuiltPosition(rebuilt, settledRow)).toEqual({
+      yesBalance: 0,
+      noBalance: 0,
+      costBasis: 0,
+      realizedPnl: -1_000_000,
+    });
   });
 
   it("returns null when every row is already claimed", () => {

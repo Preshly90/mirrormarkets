@@ -170,13 +170,19 @@ export default function Home() {
           {DEMO_WALLETS.map((w) => (
             <TraderCard
               key={w.id}
-              trader={{ address: null, label: w.label, role: w.role, illustrative: true }}
+              trader={{
+                address: w.address ?? null,
+                label: w.label,
+                role: w.role,
+                illustrative: true,
+                href: w.address ? `/trader/${w.address}` : undefined,
+              }}
             />
           ))}
         </div>
         <p className="mt-4 text-xs text-slate-500">
-          Demo-wallet addresses are provisioned per browser. Switch wallets in the bar
-          above to see a demo trader&apos;s address and balance, then open their profile.
+          Demo wallets are fixed Devnet addresses. Open a trader&apos;s card to see
+          their profile and verified on-chain history.
         </p>
       </section>
 

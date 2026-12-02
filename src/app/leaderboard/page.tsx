@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { buildLeaderboard, type LeaderboardEntry, type LeaderboardKind } from "@/lib/analytics/leaderboard";
 import type { TraderMetrics } from "@/lib/analytics/metrics";
-import { DEMO_WALLETS } from "@/lib/wallet/demo-wallets";
+import { DEMO_WALLETS, type DemoWalletIdentity } from "@/lib/wallet/demo-wallets";
+import { useTraderStats } from "@/hooks/useTraderStats";
 import { EmptyState } from "@/components/EmptyState";
 import { formatMusdc, shortAddress } from "@/lib/utils/format";
 import { getSupabase } from "@/lib/supabase/client";
@@ -76,6 +77,36 @@ function metricValue(kind: LeaderboardKind, m: TraderMetrics): string {
 }
 
 /**
+ * Demo-wallet row with per-wallet truth: the badge reflects the wallet's
+ * actual verified history from user_stats (live), not a blanket claim.
+ * A/B now have verified trades; C genuinely has none yet.
+ */
+function DemoWalletRow({ wallet }: { wallet: DemoWalletIdentity }) {
+  const { stats, loading } = useTraderStats(wallet.address ?? null);
+  const badge = loading
+    ? "ILLUSTRATIVE"
+    : stats?.hasHistory
+      ? `ILLUSTRATIVE · ${stats.tradesCount} verified trade${stats.tradesCount === 1 ? "" : "s"} · ${stats.correctCount}/${stats.resolvedCount} resolved`
+      : "ILLUSTRATIVE · no verified history yet";
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5">
+      {wallet.address ? (
+        <Link href={`/trader/${wallet.address}`} className="font-semibold text-slate-100 hover:text-green-300">
+          {wallet.label} <span className="font-normal text-slate-400">— {wallet.role}</span>
+        </Link>
+      ) : (
+        <span className="font-semibold text-slate-100">
+          {wallet.label} <span className="font-normal text-slate-400">— {wallet.role}</span>
+        </span>
+      )}
+      <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-xs text-amber-300">
+        {badge}
+      </span>
+    </li>
+  );
+}
+
+/**
  * Leaderboard — five separate rankings, each with its sample size and
  * minimum-sample gating. Thin-history wallets never appear as established
  * top traders; empty boards say "insufficient data" instead of showing zeros.
@@ -137,7 +168,7 @@ export default function LeaderboardPage() {
         <div className="rounded-xl border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm leading-relaxed text-amber-100/90">
           Leaderboards are computed from the verified-trade index in Supabase, which is
           not configured yet. The demo wallets below are listed as illustrative entries
-          with no verified history — they are not ranked.
+          — they are not ranked.
         </div>
       ) : null}
 
@@ -216,22 +247,13 @@ export default function LeaderboardPage() {
       <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
         <h2 className="text-lg font-semibold tracking-tight text-slate-100">Demo wallets (illustrative)</h2>
         <p className="mt-1 text-sm text-slate-400">
-          The three demo wallets for the judge walkthrough. They carry no verified
-          history yet, so they are not ranked on any board.
+          The three demo wallets for the judge walkthrough. They are illustrative demo
+          accounts, not organic users, so they are not ranked on any board — but their
+          on-chain history, where it exists, is real. Open a profile to see it.
         </p>
         <ul className="mt-4 space-y-2 text-sm">
           {DEMO_WALLETS.map((w) => (
-            <li
-              key={w.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-500/20 bg-[#0A1128] px-4 py-3.5"
-            >
-              <span className="font-semibold text-slate-100">
-                {w.label} <span className="font-normal text-slate-400">— {w.role}</span>
-              </span>
-              <span className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-xs text-amber-300">
-                ILLUSTRATIVE · insufficient data
-              </span>
-            </li>
+            <DemoWalletRow key={w.id} wallet={w} />
           ))}
         </ul>
       </div>

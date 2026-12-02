@@ -66,6 +66,14 @@ export function settleRebuiltPosition(
  * Settle all unclaimed position rows for one wallet+market after a verified
  * claimWinnings transaction. `winningSide`: 1 = YES won, 2 = NO won, 0 =
  * unresolved (no payout — returns null).
+ *
+ * A settlement is returned whenever there are unclaimed rows and the market
+ * is resolved, EVEN at zero payout (Finding 7 fix): a losing-only position
+ * was still burned on-chain by the claim, so its rows must be marked
+ * claimed and zeroed, realising the cost as a loss. Returning null for a
+ * zero payout left the index showing the old position. A zero-payout
+ * settlement survives a later recompute via settleRebuiltPosition, which
+ * keeps claimed rows zeroed with their realised P&L.
  */
 export function computeClaimSettlement(
   rows: ClaimablePositionRow[],
@@ -91,6 +99,8 @@ export function computeClaimSettlement(
       realized_pnl_micro: r.realized_pnl_micro + (payout - r.cost_basis_micro),
     };
   });
-  if (payoutMicro <= 0) return null;
+  // Finding 7: do NOT return null at zero payout. A losing-only position
+  // still settles — the tokens were burned, the rows must be claimed and
+  // zeroed, and the cost is realised as a loss (payout 0 - cost).
   return { payoutMicro, updates };
 }

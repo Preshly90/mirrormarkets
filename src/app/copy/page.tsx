@@ -93,6 +93,10 @@ function CopyPageInner() {
     [],
   );
   const [leader, setLeader] = useState(leaderParam ?? "");
+  // True while the saved leader for this follower is being restored from the
+  // server — the field must not look empty on first paint while that fetch
+  // is in flight.
+  const [leaderLoading, setLeaderLoading] = useState(false);
   const [selected, setSelected] = useState<CopyOpportunity | null>(null);
   const [followerId, setFollowerId] = useState<string | null>(null);
   const [history, setHistory] = useState<
@@ -172,6 +176,7 @@ function CopyPageInner() {
     if (leaderParam || !supabaseConfigured() || !publicKey) return;
     if (restoredLeader.current || validLeaderAddress(leader)) return;
     let cancelled = false;
+    setLeaderLoading(true);
     void fetch(`/api/copy/settings?follower=${encodeURIComponent(publicKey.toBase58())}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => {
@@ -186,6 +191,9 @@ function CopyPageInner() {
       })
       .catch(() => {
         /* best-effort; the leader field stays empty */
+      })
+      .finally(() => {
+        if (!cancelled) setLeaderLoading(false);
       });
     return () => {
       cancelled = true;
@@ -361,6 +369,9 @@ function CopyPageInner() {
           placeholder="Paste a trader's wallet address, or open Copy Trader from their profile"
           className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 font-mono text-sm text-slate-100 placeholder:text-slate-500"
         />
+        {leaderLoading ? (
+          <p className="mt-1 text-xs text-slate-400">Loading your saved leader…</p>
+        ) : null}
 
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>

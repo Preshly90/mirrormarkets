@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useTraderStats } from "@/hooks/useTraderStats";
 import { useAuth, getSiwsToken } from "@/hooks/useAuth";
@@ -26,9 +26,9 @@ export default function TraderProfilePage({
   params: Promise<{ address: string }>;
 }) {
   const { address } = use(params);
-  const { stats, loading, error } = useTraderStats(address);
+  const { stats, loading, error, refresh } = useTraderStats(address);
   const { configured, authenticated, signingIn, error: authError, signIn, signOut } = useAuth();
-  const { items: activity } = useFeed(null, 20);
+  const { items: activity, loading: feedLoading } = useFeed(null, 20);
   const { publicKey } = useWallet();
   const [following, setFollowing] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
@@ -36,6 +36,20 @@ export default function TraderProfilePage({
 
   const ownProfile = publicKey?.toBase58() === address;
   const traderActivity = activity.filter((i) => i.walletAddress === address);
+
+  // The feed starts as [] with loading=false, so "settled" is tracked
+  // separately: only after a fetch has run may the empty state show.
+  // (When Supabase is unconfigured the feed never fetches — it is empty
+  // by definition, so the empty state shows at once there.)
+  const feedStartedRef = useRef(false);
+  const [feedSettled, setFeedSettled] = useState(false);
+  useEffect(() => {
+    if (feedLoading) {
+      feedStartedRef.current = true;
+      return;
+    }
+    if (feedStartedRef.current) setFeedSettled(true);
+  }, [feedLoading]);
 
   useEffect(() => {
     // Follow state is read from Supabase when configured and signed in.
@@ -91,6 +105,9 @@ export default function TraderProfilePage({
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error ?? res.statusText);
       setFollowing(!following);
+      // Re-read follow state (follower count) so it updates at once instead
+      // of staying stale until the next reload.
+      void refresh();
     } catch (e) {
       setFollowNote(`Follow failed: ${(e as Error).message}`);
     } finally {
@@ -204,7 +221,9 @@ export default function TraderProfilePage({
           From verified on-chain trades only. Accuracy counts resolved markets; ROI is
           realized P&amp;L ÷ total staked.
         </p>
-        {!stats?.hasHistory ? (
+        {!stats ? (
+          <p className="mt-4 text-sm text-slate-400">Loading verified performance…</p>
+        ) : !stats.hasHistory ? (
           <EmptyState
             title="Insufficient data"
             body={
@@ -245,19 +264,23 @@ export default function TraderProfilePage({
       <div>
         <h2 className="text-lg font-bold tracking-tight text-slate-50">Recent activity</h2>
         <div className="mt-4">
-          {traderActivity.length === 0 ? (
-            <EmptyState
-              title="No recorded activity"
-              body={
-                <p>
-                  No verified trades from this wallet are indexed yet. Trades made through
-                  MirrorMarkets appear here once the server records them (Supabase required).
-                </p>
-              }
-              className="py-6"
-            />
+          {!supabaseConfigured() || feedSettled ? (
+            traderActivity.length === 0 ? (
+              <EmptyState
+                title="No recorded activity"
+                body={
+                  <p>
+                    No verified trades from this wallet are indexed yet. Trades made through
+                    MirrorMarkets appear here once the server records them (Supabase required).
+                  </p>
+                }
+                className="py-6"
+              />
+            ) : (
+              <FeedList items={traderActivity} />
+            )
           ) : (
-            <FeedList items={traderActivity} />
+            <p className="text-sm text-slate-400">Loading activity…</p>
           )}
         </div>
       </div>

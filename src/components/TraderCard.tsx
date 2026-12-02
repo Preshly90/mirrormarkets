@@ -90,7 +90,7 @@ export function TraderCard({ trader }: { trader: TraderCardData }) {
       )}
 
       <p className="mt-4 text-xs text-slate-500">
-        {stats ? (
+        {stats?.hasHistory ? (
           <>
             {stats.followers} follower{stats.followers === 1 ? "" : "s"} · {stats.tradesCount}{" "}
             trade{stats.tradesCount === 1 ? "" : "s"}

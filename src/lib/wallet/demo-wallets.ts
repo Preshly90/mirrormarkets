@@ -11,6 +11,13 @@ export interface DemoWalletIdentity {
   label: string;
   role: string;
   storageKey: string;
+  /**
+   * Fixed Devnet address for this demo wallet. Set for the three rehearsal
+   * wallets (A/B/C) so cards can load their real verified stats from
+   * user_stats. The personal burner has no fixed address — it is provisioned
+   * per browser.
+   */
+  address?: string;
 }
 
 export const DEMO_WALLETS: DemoWalletIdentity[] = [
@@ -19,18 +26,21 @@ export const DEMO_WALLETS: DemoWalletIdentity[] = [
     label: "Trader A",
     role: "Established forecaster",
     storageKey: "mirror-demo-a",
+    address: "2TLJmckmT2m47mZXVSMMkGpEy1fxFrKCYuGPkNzF4C1E",
   },
   {
     id: "demo-b",
     label: "Trader B",
     role: "Follower",
     storageKey: "mirror-demo-b",
+    address: "77ePZVv9oK3qwbBpzjRZPVCNXnbVRmhuEVjHZ8D2Wj6U",
   },
   {
     id: "demo-c",
     label: "Trader C",
     role: "Second trader · comparison",
     storageKey: "mirror-demo-c",
+    address: "8uqtbGySpcgDNYQEo3xAWWB2HpM1g5cpY1EacJhGy4Ez",
   },
 ];
 
