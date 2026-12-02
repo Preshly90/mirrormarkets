@@ -407,8 +407,7 @@ per market (verified on the settled oracle markets in `docs/TRACTION.md`).
 
 ## Verification run — video rehearsal 2026-12-02 ~10:27–10:45 WAT (cloud browser, no wallet extension)
 
-> **8 PASS, 2 PARTIAL, 0 BLOCKED** on the steps as rehearsed. The two PARTIALs
-> are the connected-wallet steps: the cloud browser has no wallet extension,
+> **6 PASS, 3 PARTIAL, 1 NOT VERIFIED, 0 BLOCKED** on the steps as rehearsed. The PARTIALs and the NOT VERIFIED are the connected-wallet steps: the cloud browser has no wallet extension,
 > so no real wallet was connected and no judge-as-leader trade was signed in
 > the browser. The leader role was played by pre-funded Trader A via script;
 > the follower role ran fully in the browser as burner F. The rehearsal also
