@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { computeClaimSettlement, type ClaimablePositionRow } from "../src/lib/claims";
+import {
+  computeClaimSettlement,
+  settleRebuiltPosition,
+  type ClaimablePositionRow,
+} from "../src/lib/claims";
 
 function row(partial: Partial<ClaimablePositionRow>): ClaimablePositionRow {
   return {
@@ -100,5 +104,29 @@ describe("computeClaimSettlement", () => {
     );
     expect(settlement?.payoutMicro).toBe(2_000_000);
     expect(settlement?.updates.map((u) => u.id)).toEqual(["new"]);
+  });
+});
+
+describe("settleRebuiltPosition", () => {
+  it("keeps a claimed row settled: zero balances, realised P&L preserved", () => {
+    const rebuilt = { yesBalance: 15_525_618, noBalance: 0, costBasis: 10_000_000, realizedPnl: 0 };
+    const existing = row({
+      yes_balance_micro: 0,
+      cost_basis_micro: 0,
+      realized_pnl_micro: 5_525_618,
+      claimed: true,
+    });
+    expect(settleRebuiltPosition(rebuilt, existing)).toEqual({
+      yesBalance: 0,
+      noBalance: 0,
+      costBasis: 0,
+      realizedPnl: 5_525_618,
+    });
+  });
+
+  it("leaves an unclaimed row untouched", () => {
+    const rebuilt = { yesBalance: 8_549_956, noBalance: 0, costBasis: 5_000_000, realizedPnl: 0 };
+    expect(settleRebuiltPosition(rebuilt, row({ claimed: false }))).toEqual(rebuilt);
+    expect(settleRebuiltPosition(rebuilt, null)).toEqual(rebuilt);
   });
 });

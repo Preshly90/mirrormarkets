@@ -16,6 +16,7 @@ import { getReadOnlyClient } from "@/lib/predict/client";
 import { fetchMarkets } from "@/lib/predict/pm-amm-helpers";
 import { categorizeMarket } from "@/lib/predict/markets";
 import { computeTraderMetrics, type VerifiedTrade } from "@/lib/analytics/metrics";
+import { settleRebuiltPosition } from "@/lib/claims";
 import { walletUuid } from "@/lib/supabase/server";
 import { err, json, readJson, serviceOr503, validWallet } from "@/lib/api/http";
 import { ensureProfile } from "@/lib/api/profiles";
@@ -149,23 +150,34 @@ export async function POST(req: NextRequest) {
     }
     accByKey.set(key, acc);
   }
+  // Claimed positions keep their settlement: the rebuild above is trade-only
+  // and would otherwise resurrect claimed tokens and zero the realised P&L
+  // the claim recorded (see settleRebuiltPosition in src/lib/claims.ts).
+  const { data: existingPositions } = await sb
+    .from("positions")
+    .select("*")
+    .eq("wallet_id", walletId);
+  const existingByKey = new Map(
+    (existingPositions ?? []).map((r) => [`${r.market_id}:${r.side}`, r]),
+  );
   for (const [key, acc] of accByKey) {
     const [marketId, side] = key.split(":");
-    const totalTokens = acc.yesBalance + acc.noBalance;
+    const settled = settleRebuiltPosition(acc, existingByKey.get(key));
+    const totalTokens = settled.yesBalance + settled.noBalance;
     await sb.from("positions").upsert(
       {
         wallet_id: walletId,
         wallet_address: walletAddress,
         market_id: Number(marketId),
         side: side as "yes" | "no",
-        yes_balance_micro: acc.yesBalance,
-        no_balance_micro: acc.noBalance,
-        cost_basis_micro: acc.costBasis,
+        yes_balance_micro: settled.yesBalance,
+        no_balance_micro: settled.noBalance,
+        cost_basis_micro: settled.costBasis,
         avg_entry_price_bps:
-          totalTokens > 0 && acc.costBasis > 0
-            ? Math.round((acc.costBasis / totalTokens) * 10_000)
+          totalTokens > 0 && settled.costBasis > 0
+            ? Math.round((settled.costBasis / totalTokens) * 10_000)
             : null,
-        realized_pnl_micro: acc.realizedPnl,
+        realized_pnl_micro: settled.realizedPnl,
       },
       { onConflict: "wallet_id,market_id,side" },
     );

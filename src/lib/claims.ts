@@ -35,6 +35,33 @@ export interface ClaimSettlement {
   updates: ClaimSettlementUpdate[];
 }
 
+export interface RebuiltPosition {
+  yesBalance: number;
+  noBalance: number;
+  costBasis: number;
+  realizedPnl: number;
+}
+
+/**
+ * A position already settled by a claim must survive a stats recompute.
+ * The recompute rebuilds balances from trades only, so without this it
+ * resurrects the claimed tokens (balances back to pre-claim) and zeroes the
+ * realised P&L the claim recorded. A claimed row keeps its settled state:
+ * zero balances, zero cost basis, and the realised P&L from the claim.
+ */
+export function settleRebuiltPosition(
+  rebuilt: RebuiltPosition,
+  existing: ClaimablePositionRow | null | undefined,
+): RebuiltPosition {
+  if (!existing || !existing.claimed) return rebuilt;
+  return {
+    yesBalance: 0,
+    noBalance: 0,
+    costBasis: 0,
+    realizedPnl: existing.realized_pnl_micro,
+  };
+}
+
 /**
  * Settle all unclaimed position rows for one wallet+market after a verified
  * claimWinnings transaction. `winningSide`: 1 = YES won, 2 = NO won, 0 =
