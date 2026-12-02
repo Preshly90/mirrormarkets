@@ -4,6 +4,7 @@ import Link from "next/link";
 import "./globals.css";
 import { ConnectWalletButton } from "@/components/ConnectWalletButton";
 import { SolanaWalletProvider } from "@/components/SolanaWalletProvider";
+import { WalletConnectNotice } from "@/components/WalletConnectNotice";
 import { WalletProvider } from "@/components/WalletProvider";
 import { WalletBar } from "@/components/WalletBar";
 import { Disclaimer } from "@/components/Disclaimer";
@@ -65,6 +66,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                     <ConnectWalletButton />
                   </div>
                 </div>
+                {/* Wallet-not-installed notice (only renders when a selected
+                    wallet is missing or a connect attempt failed). */}
+                <WalletConnectNotice />
                 {/* Row 2: nav scrolls horizontally on a phone instead of
                     wrapping and pushing the button around. */}
                 <nav className="mt-2 flex items-center gap-1 overflow-x-auto pb-1 text-sm sm:flex-wrap sm:overflow-visible">

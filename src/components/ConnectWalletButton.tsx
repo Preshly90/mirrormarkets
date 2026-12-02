@@ -12,10 +12,24 @@
  * keeps every behaviour (modal trigger, connected address display,
  * copy-address / change-wallet / disconnect dropdown); only the
  * disconnected-state labels are overridden to "Connect Wallet".
+ *
+ * Modal-trap guard: when the selected wallet is not installed in this
+ * browser, BaseWalletMultiButton sits in its "has-wallet" state, where a
+ * click retries connect() — which the adapter answers with
+ * WalletNotReadyError. Render the same green button instead, but one
+ * that reopens the wallet modal, so the header button can never turn
+ * into a link away from the app. The "not installed" notice itself is
+ * WalletConnectNotice (rendered in the header by layout.tsx).
  */
 "use client";
 
-import { BaseWalletMultiButton } from "@solana/wallet-adapter-react-ui";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
+import {
+  BaseWalletMultiButton,
+  WalletIcon,
+  useWalletModal,
+} from "@solana/wallet-adapter-react-ui";
 
 const LABELS = {
   "change-wallet": "Change wallet",
@@ -28,5 +42,23 @@ const LABELS = {
 };
 
 export function ConnectWalletButton() {
+  const { wallet, connected } = useAdapterWallet();
+  const { setVisible } = useWalletModal();
+
+  if (wallet && !connected && wallet.readyState === WalletReadyState.NotDetected) {
+    return (
+      <button
+        type="button"
+        onClick={() => setVisible(true)}
+        className="wallet-adapter-button wallet-adapter-button-trigger"
+      >
+        <i className="wallet-adapter-button-start-icon">
+          <WalletIcon wallet={wallet} />
+        </i>
+        Connect Wallet
+      </button>
+    );
+  }
+
   return <BaseWalletMultiButton labels={LABELS} />;
 }
