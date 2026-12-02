@@ -52,24 +52,30 @@ textarea {
 
 /* Solana wallet-adapter Connect button + modal — match the dark theme.
  * Doubled-class selectors outrank the adapter's own single-class rules
- * regardless of stylesheet order. */
+ * regardless of stylesheet order. The header button is a filled green
+ * call-to-action (bold, 44px tap target) so it reads at a glance on a
+ * phone — not the adapter's quiet dark default. */
 header .wallet-adapter-button-trigger.wallet-adapter-button-trigger {
-  background-color: #151d32;
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  border-radius: 8px;
-  color: #f1f5f9;
+  background-color: #22c55e;
+  border: 1px solid #22c55e;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgba(34, 197, 94, 0.35),
+    0 4px 16px rgba(34, 197, 94, 0.25);
+  color: #052e16;
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  height: 40px;
-  line-height: 40px;
-  padding: 0 14px;
+  font-size: 15px;
+  font-weight: 800;
+  height: 44px;
+  line-height: 44px;
+  padding: 0 18px;
+  white-space: nowrap;
 }
 
 header .wallet-adapter-button-trigger.wallet-adapter-button-trigger:not([disabled]):hover {
-  background-color: #1a2540;
-  border-color: rgba(74, 222, 128, 0.5);
-  color: #86efac;
+  background-color: #4ade80;
+  border-color: #4ade80;
+  color: #052e16;
 }
 
 .wallet-adapter-modal-wrapper.wallet-adapter-modal-wrapper {

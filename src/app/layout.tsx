@@ -44,33 +44,40 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         <SolanaWalletProvider>
           <WalletProvider>
             <header className="sticky top-0 z-40 border-b border-slate-500/20 bg-[#0B1220]/90 backdrop-blur">
-              <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3">
-                <Link href="/" className="flex items-baseline gap-2">
-                  <span className="text-xl font-bold tracking-tight text-slate-50">
-                    Mirror<span className="text-green-400">Markets</span>
-                  </span>
-                  <span className="hidden rounded-full border border-slate-500/30 px-2 py-0.5 text-[11px] text-slate-400 sm:inline">
-                    Solana Devnet · mUSDC play money
-                  </span>
-                </Link>
-                <nav className="flex flex-wrap items-center gap-1 text-sm">
+              <div className="mx-auto max-w-6xl px-4 pt-3">
+                {/* Row 1: logo left, Connect Wallet right — always on one
+                    row at every width, so the button is top-right and never
+                    buried under the nav on a phone. */}
+                <div className="flex items-center justify-between gap-2">
+                  <Link href="/" className="flex shrink-0 items-baseline gap-2">
+                    <span className="text-xl font-bold tracking-tight text-slate-50">
+                      Mirror<span className="text-green-400">Markets</span>
+                    </span>
+                    <span className="hidden rounded-full border border-slate-500/30 px-2 py-0.5 text-[11px] text-slate-400 sm:inline">
+                      Solana Devnet · mUSDC play money
+                    </span>
+                  </Link>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="hidden text-[11px] leading-tight text-slate-400 md:inline">
+                      Devnet only —<br />
+                      connect a Devnet wallet
+                    </span>
+                    <ConnectWalletButton />
+                  </div>
+                </div>
+                {/* Row 2: nav scrolls horizontally on a phone instead of
+                    wrapping and pushing the button around. */}
+                <nav className="mt-2 flex items-center gap-1 overflow-x-auto pb-1 text-sm sm:flex-wrap sm:overflow-visible">
                   {NAV.map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}
-                      className="rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
+                      className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
                     >
                       {item.label}
                     </Link>
                   ))}
                 </nav>
-                <div className="ml-auto flex items-center gap-2">
-                  <span className="hidden text-[11px] leading-tight text-slate-400 md:inline">
-                    Devnet only —<br />
-                    connect a Devnet wallet
-                  </span>
-                  <ConnectWalletButton />
-                </div>
               </div>
               <div className="mx-auto max-w-6xl px-4 pb-3">
                 <WalletBar />
