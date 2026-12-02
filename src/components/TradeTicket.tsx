@@ -6,6 +6,7 @@ import { buyDirection, human, micro, toHuman, toMicro } from "@/lib/predict/unit
 import { getTradeQuote, isQuoteStale, type TradeQuote } from "@/lib/predict/quotes";
 import { useWallet } from "@/components/WalletProvider";
 import { useBalances } from "@/hooks/useBalances";
+import { getSiwsToken } from "@/hooks/useAuth";
 import { getConnection } from "@/lib/solana/connection";
 import { verifyTransaction } from "@/lib/predict/verify";
 import { formatHumanUsdc, formatMusdc, formatPrice } from "@/lib/utils/format";
@@ -77,10 +78,16 @@ export function TradeTicket({ market }: { market: MarketView }) {
   async function recordTrade(sig: string, q: TradeQuote) {
     // Best-effort: the server verifies the tx on-chain before recording.
     // A missing/unready API must never hide a confirmed on-chain trade.
+    // The endpoint requires a SIWS session (Finding 3): send the stored
+    // session token for this wallet when one exists.
     try {
+      const token = getSiwsToken(publicKey?.toBase58() ?? null);
       const res = await fetch("/api/trades/record", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           signature: sig,
           walletAddress: publicKey?.toBase58(),

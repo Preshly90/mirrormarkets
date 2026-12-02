@@ -51,8 +51,8 @@
  * - RPC honesty. Pre/post token balances come from the configured RPC node;
  *   a malicious or compromised RPC could fabricate them.
  *
- * WITHOUT `opts.expected` (legacy callers: /api/copy/execute, QA scripts,
- * portfolio page) the check is the old generic one: the transaction
+ * WITHOUT `opts.expected` (legacy callers: the client-side pre-flight checks
+ * in the portfolio page, TradeTicket and CopyModal, plus QA scripts) the check
  * succeeded, invoked the PREDICT program, and (optionally) was signed by the
  * expected wallet. It proves NOTHING about which operation, market, side,
  * direction, or amount the transaction was. Do not treat a legacy verification

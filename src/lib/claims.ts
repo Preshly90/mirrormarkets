@@ -1,3 +1,5 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
+
 /**
  * Claim settlement — pure math for recording a claimWinnings claim.
  *
@@ -59,6 +61,108 @@ export function settleRebuiltPosition(
     noBalance: 0,
     costBasis: 0,
     realizedPnl: existing.realized_pnl_micro,
+  };
+}
+
+/**
+ * One row of the `claims` table (supabase/migrations/0005_claims.sql):
+ * a verified claimWinnings claim, keyed by its on-chain signature.
+ */
+export interface ClaimRow {
+  id: string;
+  signature: string;
+  wallet_id: string;
+  wallet_address: string;
+  market_id: number;
+  payout_micro: number;
+  slot: number | null;
+  created_at: string;
+}
+
+// The `claims` table is not in the generated Database type, so these
+// helpers go through an untyped client. The cast lives here — and only
+// here — so route handlers stay typed.
+function untyped(sb: SupabaseClient): SupabaseClient {
+  return sb as unknown as SupabaseClient;
+}
+
+export async function findClaimBySignature(
+  sb: SupabaseClient,
+  signature: string,
+): Promise<ClaimRow | null> {
+  const { data, error } = await untyped(sb)
+    .from("claims")
+    .select("*")
+    .eq("signature", signature)
+    .maybeSingle();
+  if (error) throw new Error(`Could not read claims: ${error.message}`);
+  return (data as ClaimRow | null) ?? null;
+}
+
+export async function insertClaim(
+  sb: SupabaseClient,
+  row: {
+    signature: string;
+    wallet_id: string;
+    wallet_address: string;
+    market_id: number;
+    payout_micro: number;
+    slot: number | null;
+  },
+): Promise<{ data: ClaimRow | null; error: { code?: string; message: string } | null }> {
+  const { data, error } = await untyped(sb)
+    .from("claims")
+    .insert(row)
+    .select()
+    .single();
+  return {
+    data: (data as ClaimRow | null) ?? null,
+    error: error ? { code: error.code, message: error.message } : null,
+  };
+}
+
+export async function listClaimsForWallet(
+  sb: SupabaseClient,
+  walletId: string,
+): Promise<ClaimRow[]> {
+  const { data, error } = await untyped(sb)
+    .from("claims")
+    .select("*")
+    .eq("wallet_id", walletId);
+  if (error) throw new Error(`Could not read claims: ${error.message}`);
+  return (data as ClaimRow[] | null) ?? [];
+}
+
+/**
+ * Claims-table version of settleRebuiltPosition (Finding 8). When a
+ * verified claim row exists for this wallet+market, the position is settled
+ * no matter what the positions row says — this covers the gap the
+ * positions-only fix cannot: a claim whose position updates never landed
+ * (or were repaired away) still cannot resurrect tokens on recompute.
+ *
+ * Realised P&L: a row already marked claimed keeps its recorded P&L.
+ * Otherwise the claim realises payout minus the rebuilt cost basis of the
+ * tokens it burned, on top of any P&L already realised by sells.
+ * Returns the settled position plus whether the upserted row must be
+ * marked claimed.
+ */
+export function settleRebuiltPositionWithClaim(
+  rebuilt: RebuiltPosition,
+  existing: ClaimablePositionRow | null | undefined,
+  claimPayoutMicro: number | null,
+): { position: RebuiltPosition; claimed: boolean } {
+  if (claimPayoutMicro === null) {
+    return {
+      position: settleRebuiltPosition(rebuilt, existing),
+      claimed: existing?.claimed ?? false,
+    };
+  }
+  const realizedPnl = existing?.claimed
+    ? existing.realized_pnl_micro
+    : rebuilt.realizedPnl + claimPayoutMicro - rebuilt.costBasis;
+  return {
+    position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl },
+    claimed: true,
   };
 }
 

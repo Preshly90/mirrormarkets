@@ -148,3 +148,43 @@ claimed tokens — after the first recompute, A's position showed the full
 settlement: zero balances, realised P&L preserved; 2 new unit tests,
 76/76 green), and the two position rows were repaired to the claim
 settlements. Future recomputes preserve claimed settlements.
+
+## Claims table + seeding with SIWS auth (QA audit fixes, 2026-12-02)
+
+The audit's Finding 8 fix is now in place: a `claims` table
+(`supabase/migrations/0005_claims.sql`, applied 2026-12-02 — unique
+signature, wallet, market, payout, slot) is written by
+`POST /api/claims/record` before the position rows are settled, and
+`POST /api/stats/recompute` consumes it, so a claimed market can never
+hold tokens again even if its positions row was never marked claimed.
+The two historical rehearsal claims were backfilled into `claims` with
+their on-chain signatures/slots and the in-app payouts above (15,525,618 /
+3,143,424 micro — the same values the positions table already records, so
+any future rebuild reproduces the exact realised P&L 5,525,618 / 643,424).
+
+The same audit batch (Finding 3) put SIWS auth on every wallet-owned
+write endpoint, so the unauthenticated seeding used tonight no longer
+works. Any future seeding must go through a SIWS session first:
+
+1. Load the demo wallet keypair — never print or paste the secret.
+   The scripts already do this: `loadKeypair(envName)` in
+   `scripts/common.ts` reads a base58 secret from `.env.local`
+   (e.g. `loadOrCreateKeypair("TRADER_A_SECRET")`).
+2. `POST /api/auth/nonce` with `{ "walletAddress": "<address>" }` → `nonce`.
+3. Sign the SIWS message with the keypair: `siwsMessage(walletAddress,
+   nonce)` from `src/lib/auth/siws.ts`, Ed25519-signed
+   (`nacl.sign.detached`, or `keypair.sign(message)`), base64-encoded.
+   The message is exactly:
+   `mirrormarkets wants you to sign in with your Solana account:\n<address>\n\nSign in to MirrorMarkets (Solana Devnet — play money only).\n\nNonce: <nonce>`.
+4. `POST /api/auth/verify` with `{ "walletAddress", "nonce",
+   "signature" }` → `{ "token" }` (JWT, 24h).
+5. Call the record endpoints with `Authorization: Bearer <token>`:
+   `POST /api/trades/record`, `POST /api/claims/record`,
+   `POST /api/copy/execute`, `POST /api/stats/recompute`. The wallet in
+   each body must be the session wallet (403 otherwise), and
+   `/api/stats/recompute` derives the wallet from the session — a body
+   `walletAddress` is ignored.
+6. Do NOT re-run the original seeding against the live data: trades are
+   unique by signature and claims by signature, so repeats return
+   `created: false` — but the on-chain swaps/claims themselves would be
+   new transactions spending real devnet funds if re-executed.

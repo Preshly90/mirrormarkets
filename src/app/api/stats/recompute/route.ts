@@ -1,8 +1,19 @@
 /**
- * POST /api/stats/recompute {walletAddress} — recompute user_stats from the
- * wallet's VERIFIED trades plus on-chain market resolution, and recompute
- * positions from those trades. The chain is the source of truth: accuracy
- * counts only resolved markets (see computeTraderMetrics).
+ * POST /api/stats/recompute — recompute user_stats from the wallet's
+ * VERIFIED trades plus on-chain market resolution, and recompute positions
+ * from those trades. The chain is the source of truth: accuracy counts
+ * only resolved markets (see computeTraderMetrics).
+ *
+ * SIWS session required (Finding 3): the wallet is derived from the
+ * session, never from the request body — a body walletAddress, if present,
+ * is ignored. No browser caller exists today; server-side callers must
+ * pass a session too (there is no unauthenticated path).
+ *
+ * Positions are rebuilt from trades, then settled against the `claims`
+ * table (Finding 8): a market with a verified claim row can never hold
+ * tokens again, even if its positions row was never marked claimed — see
+ * settleRebuiltPositionWithClaim in src/lib/claims.ts. Claimed positions
+ * keep their settlement (see settleRebuiltPosition).
  *
  * Realized P&L per trade: sells return their expected USDC out; a buy on a
  * market that resolved in the trader's favour is worth its expected token
@@ -16,19 +27,22 @@ import { getReadOnlyClient } from "@/lib/predict/client";
 import { fetchMarkets } from "@/lib/predict/pm-amm-helpers";
 import { categorizeMarket } from "@/lib/predict/markets";
 import { computeTraderMetrics, type VerifiedTrade } from "@/lib/analytics/metrics";
-import { settleRebuiltPosition } from "@/lib/claims";
+import { listClaimsForWallet, settleRebuiltPositionWithClaim } from "@/lib/claims";
 import { walletUuid } from "@/lib/supabase/server";
-import { err, json, readJson, serviceOr503, validWallet } from "@/lib/api/http";
+import { err, json, readJson, requireSession, serviceOr503 } from "@/lib/api/http";
 import { ensureProfile } from "@/lib/api/profiles";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
+  const [session, unauthorized] = requireSession(req);
+  if (!session) return unauthorized;
   const [sb, notConfigured] = serviceOr503();
   if (!sb) return notConfigured;
-  const body = await readJson(req);
-  const walletAddress = validWallet(body.walletAddress);
-  if (!walletAddress) return err("walletAddress must be a valid Solana address.", 400);
+  // The body is read for forward compatibility only: the wallet ALWAYS
+  // comes from the SIWS session, never from an arbitrary body value.
+  await readJson(req);
+  const walletAddress = session.walletAddress;
 
   await ensureProfile(sb, walletAddress);
   const walletId = walletUuid(walletAddress);
@@ -93,6 +107,12 @@ export async function POST(req: NextRequest) {
       winningSide: resolved ? winningSide : null,
       returnedMicro,
       createdAt: t.created_at,
+      // Finding 6 wiring: the ledger needs the explicit buy/sell
+      // direction (a sell's amountMicro is outcome tokens, not USDC) and
+      // the outcome tokens a buy actually received (expected_out_micro).
+      // Without these the ledger misreads sells as stake.
+      direction: isSell ? "sell" : "buy",
+      tokensMicro: isSell ? undefined : (t.expected_out_micro ?? undefined),
     };
   });
 
@@ -152,7 +172,10 @@ export async function POST(req: NextRequest) {
   }
   // Claimed positions keep their settlement: the rebuild above is trade-only
   // and would otherwise resurrect claimed tokens and zero the realised P&L
-  // the claim recorded (see settleRebuiltPosition in src/lib/claims.ts).
+  // the claim recorded. Two layers (Finding 8): the positions row's claimed
+  // flag (settleRebuiltPosition) AND the authoritative `claims` table —
+  // a market with a verified claim row is settled even when its positions
+  // row was never marked claimed.
   const { data: existingPositions } = await sb
     .from("positions")
     .select("*")
@@ -160,15 +183,29 @@ export async function POST(req: NextRequest) {
   const existingByKey = new Map(
     (existingPositions ?? []).map((r) => [`${r.market_id}:${r.side}`, r]),
   );
+  const payoutByMarket = new Map<number, number>();
+  // No catch here on purpose: if the claims table is missing, the
+  // recompute must fail loudly rather than silently resurrecting claims.
+  for (const claim of await listClaimsForWallet(sb, walletId)) {
+    payoutByMarket.set(
+      claim.market_id,
+      (payoutByMarket.get(claim.market_id) ?? 0) + claim.payout_micro,
+    );
+  }
   for (const [key, acc] of accByKey) {
     const [marketId, side] = key.split(":");
-    const settled = settleRebuiltPosition(acc, existingByKey.get(key));
+    const marketIdNum = Number(marketId);
+    const { position: settled, claimed } = settleRebuiltPositionWithClaim(
+      acc,
+      existingByKey.get(key),
+      payoutByMarket.has(marketIdNum) ? (payoutByMarket.get(marketIdNum) ?? 0) : null,
+    );
     const totalTokens = settled.yesBalance + settled.noBalance;
     await sb.from("positions").upsert(
       {
         wallet_id: walletId,
         wallet_address: walletAddress,
-        market_id: Number(marketId),
+        market_id: marketIdNum,
         side: side as "yes" | "no",
         yes_balance_micro: settled.yesBalance,
         no_balance_micro: settled.noBalance,
@@ -178,6 +215,7 @@ export async function POST(req: NextRequest) {
             ? Math.round((settled.costBasis / totalTokens) * 10_000)
             : null,
         realized_pnl_micro: settled.realizedPnl,
+        claimed,
       },
       { onConflict: "wallet_id,market_id,side" },
     );

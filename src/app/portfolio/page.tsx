@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/components/WalletProvider";
 import { useMarkets } from "@/hooks/useMarkets";
+import { getSiwsToken } from "@/hooks/useAuth";
 import { StatCard } from "@/components/StatCard";
 import { EmptyState } from "@/components/EmptyState";
 import { TxLink } from "@/components/TxLink";
@@ -174,9 +175,15 @@ export default function PortfolioPage() {
       }
       let recordNote: string | undefined;
       try {
+        // The endpoint requires a SIWS session (Finding 3): send the
+        // stored session token for this wallet when one exists.
+        const token = getSiwsToken(publicKey.toBase58());
         const res = await fetch("/api/claims/record", {
           method: "POST",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
           body: JSON.stringify({
             signature: sig,
             walletAddress: publicKey.toBase58(),

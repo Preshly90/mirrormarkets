@@ -6,6 +6,9 @@
  * if missing, updates the position, and creates pending copy_events for
  * every follower with an enabled copy setting for this leader.
  * On verification failure: 400 with the reason, nothing recorded.
+ * SIWS session required (Finding 3): the wallet must be the session wallet.
+ * Copy events are created ONLY for leader buys (Finding 4) — sells cannot
+ * be copied by the buy-only CopyModal, so they must not create opportunities.
  */
 import type { NextRequest } from "next/server";
 import { PublicKey } from "@solana/web3.js";
@@ -15,7 +18,7 @@ import { getReadOnlyClient } from "@/lib/predict/client";
 import { categorizeMarket } from "@/lib/predict/markets";
 import { calcCopyAmount, copyIdempotencyKey } from "@/lib/copy/engine";
 import { walletUuid } from "@/lib/supabase/server";
-import { err, json, readJson, serviceOr503, validWallet } from "@/lib/api/http";
+import { err, json, readJson, requireSession, serviceOr503, validWallet } from "@/lib/api/http";
 import { ensureProfile } from "@/lib/api/profiles";
 
 export const dynamic = "force-dynamic";
@@ -24,12 +27,17 @@ const BUY_DIRECTIONS = ["usdcToYes", "usdcToNo"] as const;
 const SELL_DIRECTIONS = ["yesToUsdc", "noToUsdc"] as const;
 
 export async function POST(req: NextRequest) {
+  const [session, unauthorized] = requireSession(req);
+  if (!session) return unauthorized;
   const [sb, notConfigured] = serviceOr503();
   if (!sb) return notConfigured;
   const body = await readJson(req);
 
   const walletAddress = validWallet(body.walletAddress);
   if (!walletAddress) return err("walletAddress must be a valid Solana address.", 400);
+  if (walletAddress !== session.walletAddress) {
+    return err("The wallet must be the session wallet.", 403);
+  }
   const signature = typeof body.signature === "string" ? body.signature : "";
   if (!signature) return err("signature is required.", 400);
   const marketId = Number(body.marketId);
@@ -212,9 +220,13 @@ export async function POST(req: NextRequest) {
   }
 
   // 6. Copy events: one pending event per follower with an enabled setting
-  //    for this leader. Skip copy trades themselves (no copy-of-copy).
+  //    for this leader. Skip copy trades themselves (no copy-of-copy), and
+  //    skip sells entirely (Finding 4): the copy UI only buys, so a leader
+  //    sell must not create an opportunity the follower would execute as a
+  //    buy. Sell / cross-side copying is unsupported until a follower-side
+  //    execution flow, sizing model, and tests exist for it.
   const copyEventIds: string[] = [];
-  if (!isCopy) {
+  if (!isCopy && isBuy) {
     const { data: settings } = await sb
       .from("copy_settings")
       .select("*")

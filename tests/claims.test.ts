@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   computeClaimSettlement,
   settleRebuiltPosition,
+  settleRebuiltPositionWithClaim,
   type ClaimablePositionRow,
 } from "../src/lib/claims";
 
@@ -164,5 +165,60 @@ describe("settleRebuiltPosition", () => {
     const rebuilt = { yesBalance: 8_549_956, noBalance: 0, costBasis: 5_000_000, realizedPnl: 0 };
     expect(settleRebuiltPosition(rebuilt, row({ claimed: false }))).toEqual(rebuilt);
     expect(settleRebuiltPosition(rebuilt, null)).toEqual(rebuilt);
+  });
+});
+
+describe("settleRebuiltPositionWithClaim (Finding 8 claims table)", () => {
+  const rebuilt = { yesBalance: 8_000_000, noBalance: 0, costBasis: 5_000_000, realizedPnl: 0 };
+
+  it("with no claim row, delegates to the positions-row behaviour", () => {
+    const claimed = row({ realized_pnl_micro: 3_000_000, claimed: true });
+    expect(settleRebuiltPositionWithClaim(rebuilt, claimed, null)).toEqual({
+      position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: 3_000_000 },
+      claimed: true,
+    });
+    expect(settleRebuiltPositionWithClaim(rebuilt, row({ claimed: false }), null)).toEqual({
+      position: rebuilt,
+      claimed: false,
+    });
+  });
+
+  it("a claim row settles an unclaimed positions row: payout minus rebuilt cost basis", () => {
+    // The positions row was never marked claimed, but the claims table
+    // proves the claim happened: tokens are gone, P&L = 8m - 5m.
+    expect(
+      settleRebuiltPositionWithClaim(rebuilt, row({ claimed: false }), 8_000_000),
+    ).toEqual({
+      position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: 3_000_000 },
+      claimed: true,
+    });
+  });
+
+  it("a claim row keeps an already-claimed row's recorded realised P&L", () => {
+    const claimed = row({ realized_pnl_micro: 3_000_000, claimed: true });
+    expect(settleRebuiltPositionWithClaim(rebuilt, claimed, 8_000_000)).toEqual({
+      position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: 3_000_000 },
+      claimed: true,
+    });
+  });
+
+  it("a zero-payout claim row still settles (losing-only position, Finding 7)", () => {
+    const losing = { yesBalance: 0, noBalance: 2_000_000, costBasis: 1_500_000, realizedPnl: 0 };
+    expect(
+      settleRebuiltPositionWithClaim(losing, row({ claimed: false }), 0),
+    ).toEqual({
+      position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: -1_500_000 },
+      claimed: true,
+    });
+  });
+
+  it("sell P&L already realised in the rebuild is kept on top of the claim", () => {
+    const withSell = { ...rebuilt, realizedPnl: 500_000 };
+    expect(
+      settleRebuiltPositionWithClaim(withSell, row({ claimed: false }), 8_000_000),
+    ).toEqual({
+      position: { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: 3_500_000 },
+      claimed: true,
+    });
   });
 });

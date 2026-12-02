@@ -9,6 +9,7 @@ import { validateCopyExecution } from "@/lib/copy/validation";
 import { buyDirection, micro } from "@/lib/predict/units";
 import { getTradeQuote, isQuoteStale, type TradeQuote } from "@/lib/predict/quotes";
 import { useWallet } from "@/components/WalletProvider";
+import { getSiwsToken } from "@/hooks/useAuth";
 import { getConnection } from "@/lib/solana/connection";
 import { verifyTransaction } from "@/lib/predict/verify";
 import { formatHumanUsdc, formatMusdc, formatPrice, shortAddress } from "@/lib/utils/format";
@@ -102,9 +103,16 @@ export function CopyModal({
 
   async function postJson(path: string, body: Record<string, unknown>) {
     try {
+      // Write endpoints require a SIWS session (Finding 3): send the
+      // stored session token for this wallet when one exists. Without it
+      // the server returns 401 and the on-chain trade is still the proof.
+      const token = getSiwsToken(publicKey?.toBase58() ?? null);
       const res = await fetch(path, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify(body),
       });
       return res.ok;
