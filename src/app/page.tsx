@@ -9,12 +9,15 @@ import { DEMO_WALLETS } from "@/lib/wallet/demo-wallets";
 import { MarketCard } from "@/components/MarketCard";
 import { TraderCard } from "@/components/TraderCard";
 import { FeedList } from "@/components/FeedList";
+import { FollowBand } from "@/components/FollowBand";
+import { FOLLOW_CTA } from "@/lib/follow/cta";
 import { EmptyState } from "@/components/EmptyState";
 import { formatHumanUsdc, shortAddress } from "@/lib/utils/format";
 
 /**
- * Landing page — branding, tagline, trending markets, featured traders,
- * live activity, and the prominent Try Demo button.
+ * Landing page — hero with the "Follow top traders" CTA, the FollowBand,
+ * featured traders (above Trending markets), trending markets, live
+ * activity, and the prominent Try Demo button.
  */
 export default function Home() {
   const { markets, loading, error, updatedAt, refresh } = useMarkets();
@@ -60,6 +63,12 @@ export default function Home() {
             Try Demo — get a test wallet
           </button>
           <Link
+            href={FOLLOW_CTA.primary.href}
+            className="flex min-h-[48px] w-full items-center justify-center rounded-lg bg-slate-100 px-7 py-3.5 text-base font-semibold text-slate-900 shadow-lg shadow-black/30 transition hover:bg-white sm:w-auto"
+          >
+            {FOLLOW_CTA.primary.label} →
+          </Link>
+          <Link
             href="/discover"
             className="min-h-[48px] w-full rounded-lg border border-slate-500/30 px-7 py-3.5 text-center text-base font-semibold text-slate-100 transition hover:border-green-400/50 hover:text-green-300 sm:w-auto"
           >
@@ -95,6 +104,58 @@ export default function Home() {
             localStorage — devnet play money only, never use this pattern for real funds).
           </p>
         )}
+      </section>
+
+      {/* Follow top traders — hero-level band, directly under the hero */}
+      <FollowBand />
+
+      {/* Featured traders — above Trending markets: following profitable
+          forecasters is the main selling point. Cards link to profiles,
+          where Follow lives (SIWS-gated); the footer CTA leads to /traders. */}
+      <section id="traders">
+        <p className="text-xs font-bold uppercase tracking-[0.18em] text-green-300">
+          Follow top traders
+        </p>
+        <h2 className="mt-2 text-2xl font-bold tracking-tight text-slate-50 sm:text-3xl">
+          Traders worth following
+        </h2>
+        <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-400 sm:text-base">
+          Forecasters ranked by verified on-chain results — never self-reported
+          claims. Open a trader&apos;s card to follow them and set up copy trading.
+          Every copy is signed by your own wallet, never automatic.
+        </p>
+        <div className="mt-5 grid gap-5 sm:grid-cols-3">
+          {DEMO_WALLETS.map((w) => (
+            <TraderCard
+              key={w.id}
+              trader={{
+                address: w.address ?? null,
+                label: w.label,
+                role: w.role,
+                illustrative: true,
+                href: w.address ? `/trader/${w.address}` : undefined,
+              }}
+            />
+          ))}
+        </div>
+        <p className="mt-4 text-xs text-slate-500">
+          Demo wallets are fixed Devnet addresses. Open a trader&apos;s card to see
+          their profile and verified on-chain history.
+        </p>
+        <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
+          <Link
+            href={FOLLOW_CTA.primary.href}
+            className="flex min-h-[48px] items-center justify-center rounded-lg bg-green-500 px-7 py-3 text-base font-semibold text-white shadow-lg shadow-green-500/25 transition hover:bg-green-600 sm:w-auto"
+          >
+            {FOLLOW_CTA.primary.label} →
+          </Link>
+          <Link
+            href={FOLLOW_CTA.secondary.href}
+            className="flex min-h-[48px] items-center justify-center rounded-lg border border-slate-500/30 px-7 py-3 text-base font-semibold text-slate-100 transition hover:border-green-400/50 hover:text-green-300 sm:w-auto"
+          >
+            {FOLLOW_CTA.secondary.label} →
+          </Link>
+        </div>
       </section>
 
       {/* Trending markets */}
@@ -158,38 +219,6 @@ export default function Home() {
             </p>
           </>
         )}
-      </section>
-
-      {/* Featured traders */}
-      <section>
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 className="text-xl font-bold tracking-tight text-slate-50">Featured traders</h2>
-          <Link href="/traders" className="text-sm font-semibold text-green-400 hover:text-green-300">
-            All traders →
-          </Link>
-        </div>
-        <p className="mt-1 text-sm text-slate-400">
-          The three demo wallets for the judge walkthrough. Their stats come only from
-          verified on-chain trades — nothing here is invented.
-        </p>
-        <div className="mt-5 grid gap-5 sm:grid-cols-3">
-          {DEMO_WALLETS.map((w) => (
-            <TraderCard
-              key={w.id}
-              trader={{
-                address: w.address ?? null,
-                label: w.label,
-                role: w.role,
-                illustrative: true,
-                href: w.address ? `/trader/${w.address}` : undefined,
-              }}
-            />
-          ))}
-        </div>
-        <p className="mt-4 text-xs text-slate-500">
-          Demo wallets are fixed Devnet addresses. Open a trader&apos;s card to see
-          their profile and verified on-chain history.
-        </p>
       </section>
 
       {/* Live activity */}
