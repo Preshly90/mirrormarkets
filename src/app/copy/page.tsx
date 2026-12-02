@@ -9,7 +9,7 @@ import {
   parseServerSettingsRow,
   validLeaderAddress,
 } from "@/lib/copy/settings-sync";
-import { useCopyOpportunities, type CopyOpportunity } from "@/hooks/useCopyOpportunities";
+import { opportunitiesUrl, useCopyOpportunities, type CopyOpportunity } from "@/hooks/useCopyOpportunities";
 import { useWallet } from "@/components/WalletProvider";
 import { CopyModal } from "@/components/CopyModal";
 import { EmptyState } from "@/components/EmptyState";
@@ -18,7 +18,6 @@ import { DEMO_COPY_PRESET } from "@/lib/predict/constants";
 import type { CopySettings } from "@/lib/copy/engine";
 import { calcCopyAmount } from "@/lib/copy/engine";
 import { formatHumanUsdc, formatMusdc, shortAddress } from "@/lib/utils/format";
-import { getSupabase } from "@/lib/supabase/client";
 import { supabaseConfigured } from "@/lib/config";
 import { cn } from "@/lib/utils/cn";
 
@@ -98,29 +97,16 @@ function CopyPageInner() {
   // is in flight.
   const [leaderLoading, setLeaderLoading] = useState(false);
   const [selected, setSelected] = useState<CopyOpportunity | null>(null);
-  const [followerId, setFollowerId] = useState<string | null>(null);
   const [history, setHistory] = useState<
     { id: string; marketId: number; status: string; createdAt: string; proposed: number }[]
   >([]);
 
-  // Copy opportunities are keyed by the follower's profile UUID, so resolve
-  // it from the active wallet address (null until Supabase is configured and
-  // the wallet has a profile — the list then honestly stays empty).
+  // Opportunities are read from GET /api/copy/opportunities keyed by the
+  // follower's wallet address (the hook used to query copy_events directly,
+  // but that table's RLS policy needs a Supabase Auth session wallet users
+  // never have, so the direct query always returned []).
   const { opportunities, loading: oppsLoading, refresh: refreshOpps } =
-    useCopyOpportunities(followerId);
-
-  useEffect(() => {
-    setFollowerId(null);
-    if (!supabaseConfigured() || !publicKey) return;
-    const sb = getSupabase();
-    if (!sb) return;
-    void sb
-      .from("profiles")
-      .select("id")
-      .eq("wallet_address", publicKey.toBase58())
-      .maybeSingle()
-      .then(({ data }) => setFollowerId(data?.id ?? null));
-  }, [publicKey]);
+    useCopyOpportunities(publicKey ? publicKey.toBase58() : null);
 
   useEffect(() => {
     setSettings(loadSettings());
@@ -200,28 +186,37 @@ function CopyPageInner() {
     };
   }, [publicKey, leaderParam, leader]);
 
+  // Copy history — read from the same API route as opportunities (one call
+  // per terminal status; the direct copy_events query had the same RLS
+  // problem as opportunities — auth.uid() is NULL for wallet users).
   useEffect(() => {
     if (!supabaseConfigured() || !publicKey) return;
-    const sb = getSupabase();
-    if (!sb) return;
-    void sb
-      .from("copy_events")
-      .select("id, market_id, status, created_at, proposed_amount_micro")
-      // No wallet filter: copy_events has no follower_wallet column, and RLS
-      // already restricts reads to the follower's and leader's own events.
-      .order("created_at", { ascending: false })
-      .limit(25)
-      .then(({ data }) =>
-        setHistory(
-          (data ?? []).map((r) => ({
-            id: r.id,
-            marketId: r.market_id,
-            status: r.status,
-            createdAt: r.created_at,
-            proposed: r.proposed_amount_micro,
-          })),
-        ),
-      );
+    const follower = publicKey.toBase58();
+    let cancelled = false;
+    void Promise.all(
+      (["executed", "failed", "expired", "rejected"] as const).map((status) =>
+        fetch(opportunitiesUrl(follower, status))
+          .then((r) => (r.ok ? r.json() : { opportunities: [] }))
+          .catch(() => ({ opportunities: [] })),
+      ),
+    ).then((pages) => {
+      if (cancelled) return;
+      const rows = pages
+        .flatMap((p) => (p.opportunities ?? []) as { event: { id: string; market_id: number; status: string; created_at: string; proposed_amount_micro: number } }[])
+        .map((o) => ({
+          id: o.event.id,
+          marketId: o.event.market_id,
+          status: o.event.status,
+          createdAt: o.event.created_at,
+          proposed: o.event.proposed_amount_micro,
+        }))
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+        .slice(0, 25);
+      setHistory(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [publicKey]);
 
   /** POST the settings to the server. Local storage is the cache/fallback;
