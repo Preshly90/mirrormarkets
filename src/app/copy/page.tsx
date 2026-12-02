@@ -164,6 +164,34 @@ function CopyPageInner() {
     if (leaderParam) setLeader(leaderParam);
   }, [leaderParam]);
 
+  // On a plain load (no ?leader=), restore the leader from the most recent
+  // saved server settings row for this follower — otherwise the leader field
+  // comes back empty while ratio/max persist from local storage.
+  const restoredLeader = useRef(false);
+  useEffect(() => {
+    if (leaderParam || !supabaseConfigured() || !publicKey) return;
+    if (restoredLeader.current || validLeaderAddress(leader)) return;
+    let cancelled = false;
+    void fetch(`/api/copy/settings?follower=${encodeURIComponent(publicKey.toBase58())}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body) => {
+        if (cancelled || !body || !Array.isArray(body.settings) || body.settings.length === 0) {
+          return;
+        }
+        const rawLeader = (body.settings[0] as { leader_wallet?: unknown }).leader_wallet;
+        const addr = typeof rawLeader === "string" ? validLeaderAddress(rawLeader) : null;
+        if (!addr) return;
+        restoredLeader.current = true;
+        setLeader(addr);
+      })
+      .catch(() => {
+        /* best-effort; the leader field stays empty */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [publicKey, leaderParam, leader]);
+
   useEffect(() => {
     if (!supabaseConfigured() || !publicKey) return;
     const sb = getSupabase();

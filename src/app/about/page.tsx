@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Disclaimer } from "@/components/Disclaimer";
+import { supabaseConfigured } from "@/lib/config";
 
 /**
  * About — full disclosure, why the pm-AMM (short version), limitations,
@@ -90,11 +91,13 @@ export default function AboutPage() {
             protocol documentation currently identifies the absence of an external audit.
             MirrorMarkets itself has not been audited. This app is not mainnet-ready.
           </li>
-          <li>
-            <strong className="text-slate-100">Social features need Supabase.</strong> Until
-            the project is configured, profiles, follows, feeds, copy opportunities, and
-            the position index degrade gracefully — on-chain trading still works.
-          </li>
+          {supabaseConfigured() ? null : (
+            <li>
+              <strong className="text-slate-100">Social features need Supabase.</strong> Until
+              the project is configured, profiles, follows, feeds, copy opportunities, and
+              the position index degrade gracefully — on-chain trading still works.
+            </li>
+          )}
           <li>
             <strong className="text-slate-100">Burner keys live in localStorage.</strong> Anyone
             with DevTools access to this browser can take the play funds. Never use this

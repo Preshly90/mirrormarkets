@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { useTraderStats } from "@/hooks/useTraderStats";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, getSiwsToken } from "@/hooks/useAuth";
 import { useFeed } from "@/hooks/useFeed";
 import { useWallet } from "@/components/WalletProvider";
 import { StatCard } from "@/components/StatCard";
@@ -65,39 +65,32 @@ export default function TraderProfilePage({
       setFollowNote("You cannot follow yourself.");
       return;
     }
-    const sb = getSupabase();
-    if (!sb || !publicKey) return;
+    // Follow/unfollow go through /api/follows with the SIWS JWT: the route
+    // verifies the session itself and writes with the service-role client.
+    // The browser client cannot write here — its RLS policies need a
+    // Supabase Auth session, and wallet UUIDs have no auth.users row.
+    if (!publicKey) return;
+    const token = getSiwsToken(publicKey.toBase58());
+    if (!token) {
+      setFollowNote("Your sign-in expired — sign in with your wallet again, then follow.");
+      return;
+    }
     setFollowBusy(true);
     try {
-      if (following) {
-        const { error: e } = await sb
-          .from("follows")
-          .delete()
-          .eq("follower_wallet", publicKey.toBase58())
-          .eq("following_wallet", address);
-        if (e) throw new Error(e.message);
-        setFollowing(false);
-      } else {
-        // follows requires the profile UUIDs as well as the wallet addresses.
-        const [{ data: followerProfile }, { data: followingProfile }] = await Promise.all([
-          sb.from("profiles").select("id").eq("wallet_address", publicKey.toBase58()).maybeSingle(),
-          sb.from("profiles").select("id").eq("wallet_address", address).maybeSingle(),
-        ]);
-        if (!followerProfile || !followingProfile) {
-          setFollowNote(
-            "Both wallets need a profile before following works — sign in to create yours, and the trader needs one too.",
-          );
-          return;
-        }
-        const { error: e } = await sb.from("follows").insert({
-          follower_id: followerProfile.id,
-          following_id: followingProfile.id,
-          follower_wallet: publicKey.toBase58(),
-          following_wallet: address,
-        });
-        if (e) throw new Error(e.message);
-        setFollowing(true);
-      }
+      const res = await fetch("/api/follows", {
+        method: following ? "DELETE" : "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          followerWallet: publicKey.toBase58(),
+          followingWallet: address,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error ?? res.statusText);
+      setFollowing(!following);
     } catch (e) {
       setFollowNote(`Follow failed: ${(e as Error).message}`);
     } finally {

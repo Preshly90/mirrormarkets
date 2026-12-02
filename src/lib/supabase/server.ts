@@ -54,8 +54,10 @@ function base64url(input: Buffer | string): string {
 
 /**
  * Mint a Supabase session JWT for a verified wallet (HS256, signed with
- * SUPABASE_JWT_SECRET). The client passes it to supabase.auth.setSession so
- * RLS sees auth.uid() = the wallet's UUID. 24h expiry.
+ * SUPABASE_JWT_SECRET). API routes verify it themselves (verifySessionJwt)
+ * and write with the service-role client — the browser deliberately holds no
+ * Supabase Auth session, because GoTrue looks the JWT's `sub` up in
+ * auth.users and wallet-derived UUIDs have no row there. 24h expiry.
  */
 export function mintSessionJwt(walletAddress: string): string {
   const secret = process.env.SUPABASE_JWT_SECRET;

@@ -5,6 +5,7 @@ import type { FeedItem } from "@/hooks/useFeed";
 import { formatMusdc, formatPrice, shortAddress } from "@/lib/utils/format";
 import { TxLink } from "@/components/TxLink";
 import { EmptyState } from "@/components/EmptyState";
+import { supabaseConfigured } from "@/lib/config";
 
 /**
  * FeedList — Mirror Feed: verified trades by followed wallets (newest first).
@@ -35,10 +36,12 @@ export function FeedList({
               Trades made through MirrorMarkets by traders you follow will appear here —
               with the market, side, size, and a Solscan link for each one.
             </p>
-            <p className="mt-1">
-              Social features need Supabase configured (see .env.example). On-chain trading
-              works without it.
-            </p>
+            {supabaseConfigured() ? null : (
+              <p className="mt-1">
+                Social features need Supabase configured (see .env.example). On-chain
+                trading works without it.
+              </p>
+            )}
           </>
         }
         action={

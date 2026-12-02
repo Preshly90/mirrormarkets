@@ -2,15 +2,22 @@
  * useAuth — SIWS session for the active wallet. Flow: fetch a nonce from the
  * server -> sign the SIWS message with the burner keypair -> POST the signature
  * -> server verifies (Ed25519, single-use nonce, 10-min expiry) and returns a
- * Supabase session JWT -> stored in localStorage and handed to the Supabase
- * browser client. Degrades gracefully when Supabase is not configured.
+ * session JWT -> stored in localStorage and sent as `Authorization: Bearer`
+ * to API routes, which verify it themselves (verifySessionJwt).
+ *
+ * The browser deliberately holds NO Supabase Auth session: GoTrue looks the
+ * JWT's `sub` up in auth.users, and wallet-derived UUIDs have no row there,
+ * so setSession() throws "User from sub claim in JWT does not exist". All
+ * writes go through API routes with the service-role client instead, so the
+ * session here is just the stored JWT plus an expiry check. Degrades
+ * gracefully when Supabase is not configured.
  */
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
 import { useWallet } from "@/components/WalletProvider";
 import { siwsMessage } from "@/lib/auth/siws";
-import { getSupabase } from "@/lib/supabase/client";
+import { isSessionTokenFresh } from "@/lib/auth/session-token";
 import { supabaseConfigured } from "@/lib/config";
 
 const SESSION_KEY = "mirror-siws-session";
@@ -52,19 +59,18 @@ export function useAuth(): AuthState {
 
   useEffect(() => {
     // A wallet switch invalidates the session (the JWT is bound to the wallet).
+    // Restore from localStorage when the stored JWT is for this wallet and
+    // has not expired. No Supabase Auth session is created (see header).
     setAuthenticated(false);
     try {
       const saved = localStorage.getItem(SESSION_KEY);
       if (saved && walletAddress) {
         const { wallet, token } = JSON.parse(saved) as { wallet: string; token: string };
         if (wallet === walletAddress && token) {
-          const sb = getSupabase();
-          if (sb) {
-            void sb.auth
-              .setSession({ access_token: token, refresh_token: token })
-              .then(({ error: e }) => {
-                if (!e) setAuthenticated(true);
-              });
+          if (isSessionTokenFresh(token)) {
+            setAuthenticated(true);
+          } else {
+            localStorage.removeItem(SESSION_KEY);
           }
         }
       }
@@ -110,14 +116,6 @@ export function useAuth(): AuthState {
         SESSION_KEY,
         JSON.stringify({ wallet: address, token: verifyBody.token }),
       );
-      const sb = getSupabase();
-      if (sb) {
-        const { error: e } = await sb.auth.setSession({
-          access_token: verifyBody.token as string,
-          refresh_token: verifyBody.token as string,
-        });
-        if (e) throw new Error(e.message);
-      }
       setAuthenticated(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -128,8 +126,6 @@ export function useAuth(): AuthState {
 
   const signOut = useCallback(() => {
     localStorage.removeItem(SESSION_KEY);
-    const sb = getSupabase();
-    if (sb) void sb.auth.signOut();
     setAuthenticated(false);
   }, []);
 
