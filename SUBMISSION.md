@@ -103,8 +103,14 @@ web3.js, Supabase, Next.js, Tailwind. No custom Solana program was deployed.
   fresh burner cannot pay transaction fees until it gets devnet SOL. The
   pre-funded demo wallets (Trader A, B, C) are the workaround, and the trade
   panel warns plainly when a wallet has too little SOL.
-- Rehearsal trades are recorded on-chain only so far — trader profiles and the
-  leaderboard do not yet show them (seeding from the verified on-chain log is
-  planned before submission).
+- Rehearsal trades are now seeded in Supabase (2026-12-02 ~03:20 WAT) from
+  the verified on-chain log via the app's own verified-trades API: 3 trades
+  (Trader A ×2, Trader B copy ×1), 2 claims, stats recomputed. Trader A
+  shows 2/2 correct, +5.53 mUSDC realised (+55.3% ROI); Trader B 1/1,
+  +0.64 mUSDC (+25.7% ROI). Seeding fidelity note: in-app claim payouts are
+  computed from the trades' expected token out (15,525,618 / 3,143,424
+  micro), while the on-chain balance changes were 15,523,099 / 3,143,300 —
+  deltas of 2,519 / 124 micro from quote-vs-actual execution, the same gap
+  any live trade would show.
 - Beginner-friendly trade panel live since 2026-12-02 (plain-language errors,
   pre-flight SOL check, corrected average price, YES/NO explainers).

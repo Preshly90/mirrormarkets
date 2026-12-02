@@ -117,3 +117,34 @@ slot with `err: null`).
 - Trader B claimed winnings — signature `qD6TrHo5x9rfk6eQmANrGcvf71bNyKRamGpPmd2UCKSoAA5cbpLSFcLkYXepBSnj7VT7AmSh3GfcHPdvZwcpJbc` — [Solscan](https://solscan.io/tx/qD6TrHo5x9rfk6eQmANrGcvf71bNyKRamGpPmd2UCKSoAA5cbpLSFcLkYXepBSnj7VT7AmSh3GfcHPdvZwcpJbc?cluster=devnet) — verified slot 528483065
 - Trader A mUSDC 990 -> 1005.523099 (claimed 15.5231); Trader B mUSDC 997.5 -> 1000.643262 (claimed 3.1433). 1 mUSDC per winning token.
 - Extra market `B83TJK4yyDcGLWcv3H6itMijpww33dXEpWu8sKXJbGML` resolved NO (no demo positions) — signature `4CAg5ykNebJKTPz1rH9sL3TzkDRjGGdzoULuWA1ugEo3R79Eu8wuk6wdQ1Bru9oFP1p4sTKD2GoqEb8TCGzez5VD` — [Solscan](https://solscan.io/tx/4CAg5ykNebJKTPz1rH9sL3TzkDRjGGdzoULuWA1ugEo3R79Eu8wuk6wdQ1Bru9oFP1p4sTKD2GoqEb8TCGzez5VD?cluster=devnet) — verified slot 528483556
+
+## Seeding the social layer — 2026-12-02 ~03:20 WAT
+
+The 3 rehearsal trades, 2 claims and recomputed stats were recorded in
+Supabase through the app's own server-verified routes (no direct writes to
+the trades table): `POST /api/trades/record` (verifies each signature
+on-chain first), `POST /api/claims/record`, `POST /api/stats/recompute`.
+
+| Trader | Trades | Resolved | Correct | Realised P&L | ROI |
+|---|---|---|---|---|---|
+| A (2TLJmckm…) | 2 | 2 | 2 | +5,525,618 micro (+5.53 mUSDC) | +55.26% |
+| B (77ePZVv9…) | 1 | 1 | 1 | +643,424 micro (+0.64 mUSDC) | +25.74% |
+
+Positions after claiming: both zeroed balances, cost basis 0, claimed=true,
+realised P&L as above. Accuracy is null for both until ≥5 resolved
+predictions (minimum sample, by design).
+
+Seeding fidelity note: the in-app claim payouts (15,525,618 / 3,143,424
+micro) are computed from the trades' expected token out, while the on-chain
+balance changes were 15,523,099 / 3,143,300 — deltas of 2,519 / 124 micro
+from quote-vs-actual execution. The app records expected out for every
+trade, live ones included, so the same gap applies to live trades.
+
+Bug found by this seeding (fixed same session, commit `e4c8a4a0`):
+`/api/stats/recompute` rebuilt positions from trades only and resurrected
+claimed tokens — after the first recompute, A's position showed the full
+15,525,618 balance again with realised P&L 0. Fixed with
+`settleRebuiltPosition` in `src/lib/claims.ts` (claimed rows keep their
+settlement: zero balances, realised P&L preserved; 2 new unit tests,
+76/76 green), and the two position rows were repaired to the claim
+settlements. Future recomputes preserve claimed settlements.
