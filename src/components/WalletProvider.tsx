@@ -7,9 +7,11 @@
  *   devnet play money only.
  * - "external": a wallet connected through the Solana Wallet Adapter
  *   (Phantom / Solflare / Backpack). The adapter wallet signs transactions
- *   and SIWS messages; the app never touches its keys, never calls the
- *   faucet for it, and only reads its balances. Disconnecting the adapter
- *   falls back to the last burner wallet from localStorage.
+ *   and SIWS messages; the app never touches its keys, and only reads its
+ *   balances. The faucet is called for it only when the user taps
+ *   "Claim mUSDC" in the WalletBar (`claimMusdc`) — never automatically on
+ *   connect or page load. Disconnecting the adapter falls back to the last
+ *   burner wallet from localStorage.
  *
  * Switching wallets is a local signer change only. While an external wallet
  * is connected, switchWallet is a no-op — switching back to a burner happens
@@ -34,11 +36,13 @@ import { useWallet as useAdapterWallet } from "@solana/wallet-adapter-react";
 import {
   ensureFunded,
   exportBurner,
+  fundBurner,
   getBalances,
   keypairWallet,
   loadOrCreateBurner,
   resetBurner,
   type Balances,
+  type FundResult,
 } from "@/lib/predict/burner";
 import { getSigningClient } from "@/lib/predict/client";
 import { getConnection } from "@/lib/solana/connection";
@@ -54,6 +58,7 @@ import {
   resolveSignMessageTarget,
   type AnchorCompatibleWallet,
 } from "@/lib/wallet/resolve-active-wallet";
+import { runExternalClaim } from "@/lib/wallet/external-claim";
 
 export type WalletStatus = "loading" | "funding" | "ready" | "error";
 
@@ -72,6 +77,13 @@ export interface WalletState {
   externalWalletName: string | null;
   /** Disconnect the adapter wallet and fall back to the last burner. */
   disconnectExternal: () => Promise<void>;
+  /**
+   * Manual faucet claim for a connected external wallet: 1,000 mUSDC, once
+   * per wallet per hour, 0 SOL. Manual tap only — no effect ever calls it,
+   * and it refuses for burner wallets (they keep their auto-fund on setup).
+   * On success the balances are refreshed from chain before resolving.
+   */
+  claimMusdc: () => Promise<FundResult>;
   switchWallet: (id: DemoWalletIdentity["id"]) => void;
   refresh: () => Promise<void>;
   exportKey: () => string | null;
@@ -105,6 +117,8 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(true);
   /** Mirrors isExternal for async guards (burner setup racing an adapter connect). */
   const externalActiveRef = useRef(false);
+  /** In-flight guard for manual faucet claims (see claimMusdc). */
+  const claimInFlightRef = useRef(false);
 
   // Adapter state (this provider nests INSIDE SolanaWalletProvider).
   const adapter = useAdapterWallet();
@@ -166,8 +180,9 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     };
   }, [setup]);
 
-  // External wallet connected: it becomes the active signer. No faucet —
-  // only read balances.
+  // External wallet connected: it becomes the active signer. Balances are
+  // read on connect; the faucet is only called when the user taps
+  // Claim mUSDC (see claimMusdc) — never automatically.
   useEffect(() => {
     if (!adapterConnected || !adapterPublicKey) return;
     const anchorWallet: AnchorCompatibleWallet | null = adapterWalletToAnchorWallet(
@@ -261,6 +276,18 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     if (mounted.current) setBalances(b);
   }, [publicKey]);
 
+  const claimMusdc = useCallback(async (): Promise<FundResult> => {
+    // Manual tap only — no effect ever calls this (see tests/external-claim).
+    return runExternalClaim({
+      isExternal: externalActiveRef.current,
+      publicKey,
+      connection: getConnection(),
+      claim: fundBurner,
+      refreshBalances: refresh,
+      inFlight: claimInFlightRef,
+    });
+  }, [publicKey, refresh]);
+
   const exportKey = useCallback(() => {
     // An external wallet has no key to export.
     if (isExternal) return null;
@@ -309,6 +336,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     isExternal,
     externalWalletName,
     disconnectExternal,
+    claimMusdc,
     switchWallet,
     refresh,
     exportKey,

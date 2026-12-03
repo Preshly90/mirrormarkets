@@ -1,8 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { ALL_WALLETS } from "@/lib/wallet/demo-wallets";
+import { LOW } from "@/lib/predict/burner";
+import {
+  claimUiReducer,
+  formatClaimFailure,
+} from "@/lib/wallet/external-claim";
 import { useWallet } from "@/components/WalletProvider";
+import { TxLink } from "@/components/TxLink";
 import { formatHumanUsdc, shortAddress } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
 
@@ -25,9 +31,33 @@ export function WalletBar() {
     error,
     switchWallet,
     refresh,
+    claimMusdc,
     isExternal,
     externalWalletName,
   } = useWallet();
+  // Manual faucet claim for a connected wallet (external only). The state
+  // machine lives in lib/wallet/external-claim; nothing here auto-claims.
+  const [claim, dispatchClaim] = useReducer(claimUiReducer, { phase: "idle" });
+  // A new wallet starts fresh — a previous wallet's claim result must not
+  // linger on the bar.
+  useEffect(() => {
+    dispatchClaim({ type: "reset" });
+  }, [publicKey]);
+
+  const handleClaim = async () => {
+    if (claim.phase === "claiming") return;
+    dispatchClaim({ type: "start" });
+    const result = await claimMusdc();
+    if (result.funded) {
+      dispatchClaim({ type: "success", signature: result.signature });
+    } else {
+      dispatchClaim({
+        type: "failure",
+        reason: result.reason,
+        retryAfterSecs: result.retryAfterSecs,
+      });
+    }
+  };
   // First paint: before any demo wallet is ready, the header shows a slim
   // one-line affordance instead of the full switcher with provisioning /
   // loading text, so the hero below it can breathe. The full switcher is
@@ -145,6 +175,16 @@ export function WalletBar() {
         >
           Refresh
         </button>
+        {isExternal ? (
+          <button
+            type="button"
+            onClick={() => void handleClaim()}
+            disabled={claim.phase === "claiming"}
+            className="rounded-lg border border-green-400/40 bg-green-400/10 px-2 py-1.5 text-xs font-medium text-green-300 hover:border-green-400/70 hover:text-green-200 disabled:cursor-wait disabled:opacity-60"
+          >
+            {claim.phase === "claiming" ? "Claiming…" : "Claim mUSDC"}
+          </button>
+        ) : null}
         {!isExternal && status !== "ready" ? (
           <button
             type="button"
@@ -159,9 +199,29 @@ export function WalletBar() {
 
       {isExternal ? (
         <p className="text-xs leading-relaxed text-slate-400 sm:w-full">
-          Signing with your connected Devnet wallet — balances are read-only here, no
-          faucet top-up. Disconnect from the Connect button above to return to the demo
-          wallets.
+          Signing with your connected Devnet wallet. Tap Claim mUSDC above to top
+          up 1,000 mUSDC from the faucet — once per hour, SOL not included.
+          Disconnect from the Connect button above to return to the demo wallets.
+        </p>
+      ) : null}
+      {isExternal && claim.phase === "success" ? (
+        <p className="flex flex-wrap items-center gap-x-2 text-xs leading-relaxed text-green-300 sm:w-full">
+          <span>1,000 mUSDC received</span>
+          <TxLink signature={claim.signature} />
+        </p>
+      ) : null}
+      {isExternal && claim.phase === "failure" ? (
+        <p className="text-xs leading-relaxed text-amber-300 sm:w-full">
+          Claim didn&apos;t go through:{" "}
+          {formatClaimFailure(claim.reason, claim.retryAfterSecs)}
+          {claim.retryAfterSecs ? null : " — try again in a bit."}
+        </p>
+      ) : null}
+      {isExternal && balances && balances.sol < LOW.sol ? (
+        <p className="text-xs leading-relaxed text-slate-400 sm:w-full">
+          The faucet tops up mUSDC, not SOL — a claim alone won&apos;t let you
+          trade until this wallet holds devnet SOL for fees. Get free devnet
+          SOL for the address above at faucet.solana.com or devnetfaucet.org.
         </p>
       ) : null}
       {error ? (

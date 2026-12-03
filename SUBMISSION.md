@@ -124,7 +124,10 @@ deployed PREDICT program's `resolve_market`. Source:
 - No external audit — neither PREDICT (per its own documentation) nor
   MirrorMarkets. Not mainnet-ready; do not use with real funds.
 - Try Demo burner wallets receive 1,000 mUSDC from the faucet but 0 SOL, so a
-  fresh burner cannot pay transaction fees until it gets devnet SOL. Judges
+  fresh burner cannot pay transaction fees until it gets devnet SOL.
+  Connected wallets can claim the same 1,000 mUSDC in-app via the WalletBar's
+  Claim button (once per hour); SOL still needs faucet.solana.com /
+  devnetfaucet.org. Judges
   get their own devnet SOL for the wallet address shown (faucet.solana.com
   or devnetfaucet.org, ~0.01 SOL is plenty); the trade panel warns plainly
   when a wallet has too little SOL. The WalletBar's Trader A/B/C entries are

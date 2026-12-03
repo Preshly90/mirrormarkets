@@ -48,7 +48,9 @@ export default function AboutPage() {
             <strong className="text-slate-100">Try Demo</strong> provisions a Devnet burner
             wallet in your browser (key in localStorage — devnet play money only). The
             faucet tops it up with 1,000 mUSDC. It does not add SOL, which every trade
-            needs for the network fee.
+            needs for the network fee. If you connect your own wallet instead, you
+            can claim the same 1,000 mUSDC manually from the WalletBar — once per
+            hour, SOL not included.
           </li>
           <li>
             <strong className="text-slate-100">Discover</strong> lists live PREDICT markets
