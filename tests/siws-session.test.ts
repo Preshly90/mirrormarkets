@@ -99,3 +99,29 @@ describe("isSessionTokenFresh (client-side expiry check)", () => {
     expect(getSessionTokenExpiry("garbage")).toBeNull();
   });
 });
+
+// Regression: Phantom mobile rejects signMessage payloads it cannot display —
+// a non-ASCII character in the SIWS statement (the em-dash) made every
+// sign-in fail with "The app's signature request cannot be shown due to
+// invalid formatting." The signed message must stay pure ASCII.
+describe("SIWS message is wallet-safe ASCII", () => {
+  it("contains no non-ASCII characters", async () => {
+    const { siwsMessage, SIWS_STATEMENT } = await import("@/lib/auth/siws");
+    expect(SIWS_STATEMENT).toMatch(/^[\x00-\x7F]*$/);
+    const msg = siwsMessage(WALLET, "test-nonce-123");
+    expect(msg).toMatch(/^[\x00-\x7F]*$/);
+  });
+
+  it("still verifies a signature over the ASCII message", async () => {
+    const { siwsMessage, verifySiwsSignature } = await import("@/lib/auth/siws");
+    const nacl = (await import("tweetnacl")).default;
+    const kp = nacl.sign.keyPair();
+    const address = new (await import("@solana/web3.js")).PublicKey(kp.publicKey).toBase58();
+    const nonce = "ascii-nonce-456";
+    const message = new TextEncoder().encode(siwsMessage(address, nonce));
+    const sig = nacl.sign.detached(message, kp.secretKey);
+    expect(
+      verifySiwsSignature(address, nonce, Buffer.from(sig).toString("base64")),
+    ).toBe(true);
+  });
+});

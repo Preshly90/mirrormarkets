@@ -8,7 +8,7 @@ import nacl from "tweetnacl";
 import { PublicKey } from "@solana/web3.js";
 
 export const SIWS_DOMAIN = "mirrormarkets";
-export const SIWS_STATEMENT = "Sign in to MirrorMarkets (Solana Devnet — play money only).";
+export const SIWS_STATEMENT = "Sign in to MirrorMarkets (Solana Devnet - play money only).";
 
 /** The exact message the wallet signs. The server verifies this byte-for-byte. */
 export function siwsMessage(walletAddress: string, nonce: string): string {
