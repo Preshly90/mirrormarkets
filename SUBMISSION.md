@@ -159,7 +159,7 @@ deployed PREDICT program's `resolve_market`. Source:
   server-side copy amount caps; chronological position ledger with pro-rata
   cost basis and per-market accuracy; zero-payout claim settlement; a
   `claims` ledger table so recomputes never resurrect claimed balances;
-  atomic nonce consumption. 269/269 unit tests pass (26 files). Honest residual
+  atomic nonce consumption. 288/288 unit tests pass (28 files). Honest residual
   limits: the verifier does not prove fair pricing (quoted `expectedOut` is
   not equality-checked — on-chain accrual moves realised price), inspects
   top-level instructions only, and trusts the configured RPC for balances.
