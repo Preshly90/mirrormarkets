@@ -9,6 +9,7 @@ import { WalletProvider } from "@/components/WalletProvider";
 import { WalletBar } from "@/components/WalletBar";
 import { Disclaimer } from "@/components/Disclaimer";
 import { FooterDisclosures } from "@/components/FooterDisclosures";
+import { MirrorMark } from "@/components/MirrorMark";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -100,6 +101,15 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
           <footer className="border-t border-slate-500/20 bg-[#0B1220]">
             <div className="mx-auto max-w-6xl px-4 py-6">
+              {/* Brand lockup: the Mirror mark + wordmark (same styling as
+                  the header). Sits at the top of the footer, above the
+                  disclaimer. */}
+              <div className="mb-4 flex items-center gap-2.5">
+                <MirrorMark className="h-9 w-9 shrink-0" />
+                <span className="text-lg font-bold tracking-tight text-slate-50">
+                  Mirror<span className="text-green-400">Markets</span>
+                </span>
+              </div>
               <Disclaimer dismissible />
               <FooterDisclosures />
               <p className="mt-4 text-xs leading-relaxed text-slate-500">
