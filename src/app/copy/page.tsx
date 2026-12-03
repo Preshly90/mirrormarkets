@@ -9,7 +9,10 @@ import {
   formatMicroAmount,
   parseServerSettingsRow,
   parseTradeAmountInput,
+  usableMaxExposureMicro,
+  usableMaxPerTradeMicro,
   usableMinTradeMicro,
+  validateMaxPerTradeMicro,
   validateMinTradeMicro,
   validLeaderAddress,
 } from "@/lib/copy/settings-sync";
@@ -34,8 +37,10 @@ function loadSettings(): CopySettings {
       const parsed = JSON.parse(saved) as Partial<CopySettings>;
       return {
         copyRatioBps: parsed.copyRatioBps ?? DEMO_COPY_PRESET.copyRatioBps,
-        maxPerTradeMicro: parsed.maxPerTradeMicro ?? DEMO_COPY_PRESET.maxPerTradeMicro,
-        maxExposureMicro: parsed.maxExposureMicro ?? DEMO_COPY_PRESET.maxExposureMicro,
+        // A stale 0 (saved by the old inputs, which wrote 0 when a field
+        // was cleared) is not a usable amount — see usable*Micro.
+        maxPerTradeMicro: usableMaxPerTradeMicro(parsed.maxPerTradeMicro),
+        maxExposureMicro: usableMaxExposureMicro(parsed.maxExposureMicro),
         // A stale 0 (saved by the old input, which wrote 0 when the field
         // was cleared) is not a usable minimum — see usableMinTradeMicro.
         minTradeMicro: usableMinTradeMicro(parsed.minTradeMicro),
@@ -92,6 +97,19 @@ function CopyPageInner() {
     formatMicroAmount(DEMO_COPY_PRESET.minTradeMicro),
   );
   const [minTradeError, setMinTradeError] = useState<string | null>(null);
+  // Max per trade / Max total exposure input state — same free-typing text
+  // committed on blur as the Minimum trade field (see its comment above):
+  // the old controlled-number pattern destroyed intermediate typing states
+  // (typing "5.5" collapsed to "55", clearing snapped to 0, which the
+  // server rejects).
+  const [maxTradeText, setMaxTradeText] = useState(() =>
+    formatMicroAmount(DEMO_COPY_PRESET.maxPerTradeMicro),
+  );
+  const [maxTradeError, setMaxTradeError] = useState<string | null>(null);
+  const [maxExposureText, setMaxExposureText] = useState(() =>
+    formatMicroAmount(DEMO_COPY_PRESET.maxExposureMicro),
+  );
+  const [maxExposureError, setMaxExposureError] = useState<string | null>(null);
   const { authenticated, signIn, signingIn, error: authError } = useAuth();
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "saved" | "error">("idle");
   // Debounce the server write: sliders and typing fire save() on every change.
@@ -133,6 +151,15 @@ function CopyPageInner() {
   useEffect(() => {
     setMinTradeText(formatMicroAmount(settings.minTradeMicro));
   }, [settings.minTradeMicro]);
+
+  // Same sync for the Max per trade / Max total exposure texts.
+  useEffect(() => {
+    setMaxTradeText(formatMicroAmount(settings.maxPerTradeMicro));
+  }, [settings.maxPerTradeMicro]);
+
+  useEffect(() => {
+    setMaxExposureText(formatMicroAmount(settings.maxExposureMicro));
+  }, [settings.maxExposureMicro]);
 
   // Load the server row for this (follower, leader) pair when one exists —
   // the server is the source of truth once settings have been synced.
@@ -350,6 +377,46 @@ function CopyPageInner() {
     }
   }
 
+  /** Commit the Max per trade text on blur/Enter: parse it, reject 0 or an
+   * amount below the minimum trade with an on-page message, otherwise save
+   * it. Same pattern as commitMinTrade — the server only accepts positive
+   * integer micro-units, so 0 is never sent. */
+  function commitMaxTrade() {
+    const parsed = parseTradeAmountInput(maxTradeText);
+    if (parsed === null) {
+      setMaxTradeError("Max per trade must be more than 0 mUSDC.");
+      setMaxTradeText(formatMicroAmount(settings.maxPerTradeMicro));
+      return;
+    }
+    const error = validateMaxPerTradeMicro(parsed, settings.minTradeMicro);
+    if (error) {
+      setMaxTradeError(error);
+      return;
+    }
+    setMaxTradeError(null);
+    setMaxTradeText(formatMicroAmount(parsed));
+    if (parsed !== settings.maxPerTradeMicro) {
+      save({ ...settings, maxPerTradeMicro: parsed });
+    }
+  }
+
+  /** Commit the Max total exposure text on blur/Enter: parse it, reject 0
+   * with an on-page message, otherwise save it. No cross-field rule applies
+   * — the server enforces only that the exposure is a positive integer. */
+  function commitMaxExposure() {
+    const parsed = parseTradeAmountInput(maxExposureText);
+    if (parsed === null) {
+      setMaxExposureError("Max total exposure must be more than 0 mUSDC.");
+      setMaxExposureText(formatMicroAmount(settings.maxExposureMicro));
+      return;
+    }
+    setMaxExposureError(null);
+    setMaxExposureText(formatMicroAmount(parsed));
+    if (parsed !== settings.maxExposureMicro) {
+      save({ ...settings, maxExposureMicro: parsed });
+    }
+  }
+
   /** Immediate server save (the "Save to server" button). */
   function saveToServerNow() {
     const leaderAddr = validLeaderAddress(leader);
@@ -461,17 +528,26 @@ function CopyPageInner() {
             <input
               id="copy-max-trade"
               type="number"
-              min={0}
+              min={0.000001}
               step={0.5}
-              value={settings.maxPerTradeMicro / 1_000_000}
-              onChange={(e) =>
-                save({
-                  ...settings,
-                  maxPerTradeMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
-                })
-              }
+              value={maxTradeText}
+              onChange={(e) => {
+                setMaxTradeText(e.target.value);
+                if (maxTradeError) setMaxTradeError(null);
+              }}
+              onBlur={commitMaxTrade}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
               className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
+            {maxTradeError ? (
+              <p className="mt-1 text-xs text-amber-300">{maxTradeError}</p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                Each copy is capped at this amount. Smallest allowed is 0.000001 mUSDC.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="copy-max-exposure" className="block text-sm text-slate-400">
@@ -480,17 +556,26 @@ function CopyPageInner() {
             <input
               id="copy-max-exposure"
               type="number"
-              min={0}
+              min={0.000001}
               step={1}
-              value={settings.maxExposureMicro / 1_000_000}
-              onChange={(e) =>
-                save({
-                  ...settings,
-                  maxExposureMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
-                })
-              }
+              value={maxExposureText}
+              onChange={(e) => {
+                setMaxExposureText(e.target.value);
+                if (maxExposureError) setMaxExposureError(null);
+              }}
+              onBlur={commitMaxExposure}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
               className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
+            {maxExposureError ? (
+              <p className="mt-1 text-xs text-amber-300">{maxExposureError}</p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                Total open copy exposure is capped at this amount. Smallest allowed is 0.000001 mUSDC.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="copy-min-trade" className="block text-sm text-slate-400">

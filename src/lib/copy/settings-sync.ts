@@ -81,7 +81,8 @@ export function formatMicroAmount(micro: number): string {
 }
 
 /**
- * Parse what the user typed into the Minimum trade field into micro-units.
+ * Parse what the user typed into an amount field (Minimum trade, Max per
+ * trade, Max total exposure) into micro-units.
  * Returns null when the text is not a usable positive amount (empty, not a
  * number, zero, negative, or so small it rounds to 0 micro-units) — the
  * caller keeps the previous value and shows a message instead of saving a
@@ -109,15 +110,53 @@ export function validateMinTradeMicro(
 }
 
 /**
+ * Validate a committed max per trade against the minimum trade. Returns an
+ * on-page error message, or null when the maximum is allowed. This is the
+ * mirror of validateMinTradeMicro: the server enforces minTradeMicro <=
+ * maxPerTradeMicro, so lowering the max below the current minimum is
+ * rejected on the page instead of sending a row the server refuses.
+ */
+export function validateMaxPerTradeMicro(
+  maxPerTradeMicro: number,
+  minTradeMicro: number,
+): string | null {
+  if (maxPerTradeMicro < minTradeMicro) {
+    return `Max per trade (${formatMicroAmount(maxPerTradeMicro)} mUSDC) is below the minimum trade (${formatMicroAmount(minTradeMicro)} mUSDC) — raise the max or lower the minimum.`;
+  }
+  return null;
+}
+
+/**
+ * A stored amount is only usable when it is a positive integer
+ * (micro-units) — the same rule POST /api/copy/settings enforces for all
+ * three amount fields. A stale 0 saved by the old inputs (clearing a field
+ * wrote 0 to localStorage) falls back to the given preset instead of
+ * leaving the field stuck at 0.
+ */
+export function usablePositiveMicro(value: unknown, fallbackMicro: number): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : fallbackMicro;
+}
+
+/**
  * A stored minimum trade is only usable when it is a positive integer
  * (micro-units) — the same rule POST /api/copy/settings enforces. A stale 0
  * saved by the old input (clearing the field wrote 0 to localStorage) falls
  * back to the preset instead of leaving the field stuck at 0.
  */
 export function usableMinTradeMicro(value: unknown): number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0
-    ? value
-    : DEMO_COPY_PRESET.minTradeMicro;
+  return usablePositiveMicro(value, DEMO_COPY_PRESET.minTradeMicro);
+}
+
+/** Stale-0 self-heal for Max per trade (preset 5 mUSDC). */
+export function usableMaxPerTradeMicro(value: unknown): number {
+  return usablePositiveMicro(value, DEMO_COPY_PRESET.maxPerTradeMicro);
+}
+
+/** Stale-0 self-heal for Max total exposure (preset 25 mUSDC). */
+export function usableMaxExposureMicro(value: unknown): number {
+  return usablePositiveMicro(value, DEMO_COPY_PRESET.maxExposureMicro);
 }
 
 /**
