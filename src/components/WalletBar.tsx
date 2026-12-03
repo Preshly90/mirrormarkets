@@ -58,7 +58,7 @@ export function WalletBar() {
       });
     }
   };
-  // First paint: before any demo wallet is ready, the header shows a slim
+  // First paint: before any demo wallet is ready, the bar shows a slim
   // one-line affordance instead of the full switcher with provisioning /
   // loading text, so the hero below it can breathe. The full switcher is
   // one tap away ("Wallet options") and appears on its own once the wallet

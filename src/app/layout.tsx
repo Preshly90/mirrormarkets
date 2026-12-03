@@ -83,10 +83,17 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                   ))}
                 </nav>
               </div>
-              <div className="mx-auto max-w-6xl px-4 pb-3">
-                <WalletBar />
-              </div>
             </header>
+
+            {/* WalletBar scrolls away with the page: it used to live inside
+                the sticky header, so the tall wallet card pinned itself to
+                the top of the screen and covered about half a phone while
+                scrolling. The header (logo + Connect Wallet + nav) stays
+                sticky; this bar is normal page content now. Same container
+                styling as before, just relocated below the header. */}
+            <div className="mx-auto max-w-6xl px-4 pt-3 pb-3">
+              <WalletBar />
+            </div>
 
           <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:py-8">{children}</main>
 
