@@ -197,7 +197,7 @@ export default function MarketDetailPage({
         ) : null}
       </div>
 
-      <Disclaimer />
+      <Disclaimer dismissible />
 
       <TradeTicket market={market} />
     </div>
