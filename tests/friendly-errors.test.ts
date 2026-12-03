@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  confirmationTimeoutMessage,
   friendlyQuoteError,
   friendlyTradeError,
+  isConfirmationTimeoutError,
   MIN_SOL_FOR_FEES,
   NO_SOL_MESSAGE,
 } from "@/lib/errors/friendly";
@@ -83,5 +85,44 @@ describe("friendlyQuoteError", () => {
     friendlyTradeError(new Error("boom"), "trade");
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+// Regression: a confirmation timeout must NOT be reported as "nothing was
+// spent" — the transaction may have landed while confirmation was lost.
+// These helpers gate the sent-trade recovery path in TradeTicket/CopyModal.
+describe("confirmation timeout errors", () => {
+  it("recognises Anchor/web3 confirmation-timeout wording", () => {
+    expect(
+      isConfirmationTimeoutError(
+        new Error("Transaction was not confirmed in 30.00 seconds. It is unknown if it succeeded or failed."),
+      ),
+    ).toBe(true);
+    expect(isConfirmationTimeoutError(new Error("confirmation timeout"))).toBe(true);
+    expect(isConfirmationTimeoutError(new Error("request timed out"))).toBe(true);
+    expect(isConfirmationTimeoutError(new Error("Blockhash not found"))).toBe(true);
+  });
+
+  it("does not treat pre-sign failures as timeouts", () => {
+    expect(
+      isConfirmationTimeoutError(new Error("Transaction simulation failed: slippage")),
+    ).toBe(false);
+    expect(
+      isConfirmationTimeoutError(
+        new Error("This account may not be used to pay transaction fees."),
+      ),
+    ).toBe(false);
+    expect(isConfirmationTimeoutError(new Error("Something exploded (code 1234)"))).toBe(false);
+  });
+
+  it("timeout message never claims nothing was spent — it says check first", () => {
+    const trade = confirmationTimeoutMessage("trade");
+    expect(trade).toBe(
+      "Your trade may have gone through — we lost contact while confirming it. Check your portfolio before trying again.",
+    );
+    expect(trade).not.toContain("Nothing was signed or spent");
+    const copy = confirmationTimeoutMessage("copy");
+    expect(copy).toContain("Your copy may have gone through");
+    expect(copy).toContain("Check your portfolio before trying again");
   });
 });

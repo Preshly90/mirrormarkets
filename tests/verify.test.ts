@@ -14,7 +14,7 @@ import pmAmmIdl from "@pm-amm/sdk/idl/pm_amm.json";
 import bs58 from "bs58";
 import { Keypair, PublicKey, type Connection, type ParsedTransactionWithMeta } from "@solana/web3.js";
 import { MUSDC_MINT, PROGRAM_ID } from "@/lib/predict/constants";
-import { verifyTransaction } from "@/lib/predict/verify";
+import { verifyTransaction, verifyTransactionWithRetry } from "@/lib/predict/verify";
 
 const coder = new BorshCoder(pmAmmIdl as unknown as Idl);
 
@@ -395,5 +395,98 @@ describe("verifyTransaction — operation-specific verification (Finding 2)", ()
     });
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/not found/);
+  });
+});
+
+// Regression: a slow RPC can miss a transaction that has in fact landed, so
+// the client-side verify step retries the transient cases instead of
+// reporting a confirmed trade as failed.
+describe("verifyTransactionWithRetry", () => {
+  const expected = {
+    expectedSigner: WALLET.toBase58(),
+    expected: {
+      operation: "swap" as const,
+      marketId: MARKET_ID,
+      side: "yes" as const,
+      direction: "usdcToYes",
+      amountMicro: 5_000_000,
+    },
+  };
+  const noSleep = () => Promise.resolve();
+
+  function seqConnection(values: (ParsedTransactionWithMeta | null | Error)[]): {
+    connection: Connection;
+    calls: () => number;
+  } {
+    let calls = 0;
+    const fn = vi.fn().mockImplementation(() => {
+      calls++;
+      const next = values[Math.min(calls - 1, values.length - 1)];
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(next);
+    });
+    return { connection: { getParsedTransaction: fn } as unknown as Connection, calls: () => calls };
+  }
+
+  it("succeeds when the tx appears after a not-found (slow indexing)", async () => {
+    const tx = makeTx({ instructions: [swapIx()], pre: SWAP_PRE, post: SWAP_POST });
+    const { connection, calls } = seqConnection([null, tx]);
+    const result = await verifyTransactionWithRetry(connection, "sig", expected, {
+      attempts: 4,
+      sleep: noSleep,
+    });
+    expect(result).toEqual({ ok: true, slot: 12345 });
+    expect(calls()).toBe(2);
+  });
+
+  it("succeeds when an RPC fetch error precedes the tx", async () => {
+    const tx = makeTx({ instructions: [swapIx()], pre: SWAP_PRE, post: SWAP_POST });
+    const { connection } = seqConnection([new Error("fetch failed"), tx]);
+    const result = await verifyTransactionWithRetry(connection, "sig", expected, {
+      attempts: 4,
+      sleep: noSleep,
+    });
+    expect(result.ok).toBe(true);
+  });
+
+  it("gives up after the configured attempts when the tx never appears", async () => {
+    const { connection, calls } = seqConnection([null]);
+    const result = await verifyTransactionWithRetry(connection, "sig", expected, {
+      attempts: 3,
+      sleep: noSleep,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/not found/);
+    expect(calls()).toBe(3);
+  });
+
+  it("fails fast on a confirmed on-chain failure (meta.err) — no retry", async () => {
+    const failed = makeTx({
+      instructions: [swapIx()],
+      pre: SWAP_PRE,
+      post: SWAP_POST,
+      err: { InstructionError: [0, "Custom"] },
+    });
+    const { connection, calls } = seqConnection([failed]);
+    const result = await verifyTransactionWithRetry(connection, "sig", expected, {
+      attempts: 4,
+      sleep: noSleep,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/failed on-chain/);
+    expect(calls()).toBe(1);
+  });
+
+  it("fails fast on a definitive mismatch (wrong market) — no retry", async () => {
+    const otherMarket = deriveMarketPda(PROGRAM_ID, 999);
+    const tx = makeTx({ instructions: [swapIx(otherMarket)], pre: SWAP_PRE, post: SWAP_POST });
+    const { connection, calls } = seqConnection([tx]);
+    const result = await verifyTransactionWithRetry(connection, "sig", expected, {
+      attempts: 4,
+      sleep: noSleep,
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/different market/);
+    expect(calls()).toBe(1);
   });
 });

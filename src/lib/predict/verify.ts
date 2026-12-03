@@ -392,3 +392,48 @@ export async function verifyTransaction(
 
   return { ok: true, slot: tx.slot };
 }
+
+const NOT_FOUND_ERROR = "Transaction not found on devnet";
+
+export interface VerifyRetryOptions {
+  /** Total attempts including the first (default 8 — ~35s of waiting). */
+  attempts?: number;
+  /** Delay between attempts in ms (default 5000). */
+  delayMs?: number;
+  /** Injectable sleep for tests (default setTimeout). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * verifyTransaction with retries for slow RPC indexing.
+ *
+ * Only the transient cases are retried: the transaction is not yet indexed
+ * ("Transaction not found") or the fetch itself failed ("RPC error fetching
+ * tx"). A confirmed on-chain failure (meta.err) and any operation / market /
+ * direction / amount mismatch fail fast — retrying cannot change those.
+ * Used by the client-side verify step in TradeTicket/CopyModal and by the
+ * sent-trade recovery helper, where a single fetch can miss a transaction
+ * that has in fact landed.
+ */
+export async function verifyTransactionWithRetry(
+  connection: Connection,
+  signature: string,
+  opts: { expectedSigner?: string; expected?: ExpectedOperation } = {},
+  retryOpts: VerifyRetryOptions = {},
+): Promise<TxVerification> {
+  const attempts = retryOpts.attempts ?? 8;
+  const delayMs = retryOpts.delayMs ?? 5000;
+  const sleep =
+    retryOpts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let last: TxVerification = { ok: false, error: NOT_FOUND_ERROR };
+  for (let i = 0; i < attempts; i++) {
+    const result = await verifyTransaction(connection, signature, opts);
+    if (result.ok) return result;
+    const err = result.error ?? "";
+    const transient = err === NOT_FOUND_ERROR || err.startsWith("RPC error fetching tx:");
+    if (!transient) return result;
+    last = result;
+    if (i < attempts - 1) await sleep(delayMs);
+  }
+  return last;
+}

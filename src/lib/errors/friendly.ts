@@ -30,6 +30,38 @@ function genericMessage(kind: "trade" | "copy"): string {
 }
 
 /**
+ * True when the send error looks like a confirmation/timeout failure — the
+ * class of failure where the transaction may have landed even though the
+ * caller never got a signature back (Anchor's sendAndConfirm throws and
+ * loses the signature when confirmation times out on a slow connection).
+ * Callers use this to run the sent-trade recovery check before showing an
+ * error; it must NOT be used to claim "nothing was spent", because for
+ * these errors that claim is exactly what is unknown.
+ */
+export function isConfirmationTimeoutError(error: unknown): boolean {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  const msg = raw.toLowerCase();
+  return (
+    msg.includes("not confirmed") ||
+    msg.includes("timed out") ||
+    msg.includes("timeout") ||
+    msg.includes("confirmation") ||
+    msg.includes("blockhash")
+  );
+}
+
+/**
+ * Honest message for a confirmation timeout when the on-chain recovery
+ * check found nothing: the trade may or may not have landed, so the user
+ * must check before retrying — retrying blindly would buy twice.
+ */
+export function confirmationTimeoutMessage(kind: "trade" | "copy"): string {
+  return kind === "copy"
+    ? "Your copy may have gone through — we lost contact while confirming it. Check your portfolio before trying again."
+    : "Your trade may have gone through — we lost contact while confirming it. Check your portfolio before trying again.";
+}
+
+/**
  * Map a thrown error to a user-facing message. Never returns raw dev text:
  * no "SendTransactionError", no "getLogs()", no "Logs: []", no error codes.
  */

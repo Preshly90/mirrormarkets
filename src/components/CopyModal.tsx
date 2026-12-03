@@ -11,11 +11,14 @@ import { getTradeQuote, isQuoteStale, type TradeQuote } from "@/lib/predict/quot
 import { useWallet } from "@/components/WalletProvider";
 import { getSiwsToken } from "@/hooks/useAuth";
 import { getConnection } from "@/lib/solana/connection";
-import { verifyTransaction } from "@/lib/predict/verify";
+import { verifyTransactionWithRetry } from "@/lib/predict/verify";
+import { recoverSentTrade } from "@/lib/predict/recover-sent-trade";
 import { formatHumanUsdc, formatMusdc, formatPrice, shortAddress } from "@/lib/utils/format";
 import {
+  confirmationTimeoutMessage,
   friendlyQuoteError,
   friendlyTradeError,
+  isConfirmationTimeoutError,
   MIN_SOL_FOR_FEES,
   NO_SOL_MESSAGE,
 } from "@/lib/errors/friendly";
@@ -121,6 +124,37 @@ export function CopyModal({
     }
   }
 
+  async function completeCopy(sig: string, fresh: TradeQuote) {
+    setSignature(sig);
+    setExecutedQuote(fresh);
+    setPhase("done");
+    const recorded = await postJson("/api/trades/record", {
+      signature: sig,
+      walletAddress: publicKey?.toBase58(),
+      marketId: market?.marketId,
+      side: opportunity.side,
+      direction: fresh.direction,
+      amountMicro: fresh.amountInMicro,
+      expectedOutMicro: fresh.outMicro,
+      feeMicro: fresh.feeMicro,
+      priceBps: Math.round(fresh.avgPrice * 10_000),
+      isCopy: true,
+      leaderTradeId: opportunity.leaderTradeId,
+    });
+    const executed = await postJson("/api/copy/execute", {
+      copyEventId: opportunity.id,
+      followerSignature: sig,
+      executedAmountMicro: fresh.amountInMicro,
+    });
+    if (!recorded || !executed) {
+      setRecordNote(
+        "Copy confirmed on-chain, but the server recording endpoint did not accept it yet (API may not be deployed). The Solscan link above is the proof.",
+      );
+    }
+    await refresh();
+    onExecuted?.();
+  }
+
   async function execute() {
     setError(null);
     setRecordNote(null);
@@ -157,6 +191,9 @@ export function CopyModal({
       return;
     }
     setPhase("signing");
+    // Attempt start (minus clock margin): recovery only matches a
+    // transaction that landed during THIS attempt, never an older copy.
+    const attemptStartedAtSecs = Math.floor(Date.now() / 1000) - 10;
     try {
       // Follower's own client, follower's own wallet, RAW micro-units.
       const sig = await client.send.swap(
@@ -166,7 +203,9 @@ export function CopyModal({
         fresh.minOutMicro,
       );
       setPhase("verifying");
-      const verification = await verifyTransaction(getConnection(), sig, {
+      // Retry the verify: slow RPC indexing can miss a transaction that
+      // has in fact landed. A definitive failure still fails fast.
+      const verification = await verifyTransactionWithRetry(getConnection(), sig, {
         expectedSigner: publicKey.toBase58(),
       });
       if (!verification.ok) {
@@ -174,35 +213,28 @@ export function CopyModal({
         setPhase("review");
         return;
       }
-      setSignature(sig);
-      setExecutedQuote(fresh);
-      setPhase("done");
-      const recorded = await postJson("/api/trades/record", {
-        signature: sig,
-        walletAddress: publicKey.toBase58(),
-        marketId: market.marketId,
-        side: opportunity.side,
-        direction: fresh.direction,
-        amountMicro: fresh.amountInMicro,
-        expectedOutMicro: fresh.outMicro,
-        feeMicro: fresh.feeMicro,
-        priceBps: Math.round(fresh.avgPrice * 10_000),
-        isCopy: true,
-        leaderTradeId: opportunity.leaderTradeId,
-      });
-      const executed = await postJson("/api/copy/execute", {
-        copyEventId: opportunity.id,
-        followerSignature: sig,
-        executedAmountMicro: fresh.amountInMicro,
-      });
-      if (!recorded || !executed) {
-        setRecordNote(
-          "Copy confirmed on-chain, but the server recording endpoint did not accept it yet (API may not be deployed). The Solscan link above is the proof.",
-        );
-      }
-      await refresh();
-      onExecuted?.();
+      await completeCopy(sig, fresh);
     } catch (e) {
+      if (isConfirmationTimeoutError(e)) {
+        // The send may have landed and the confirmation was simply lost
+        // (slow connection): re-check on-chain before declaring failure.
+        setPhase("verifying");
+        const recovered = await recoverSentTrade(getConnection(), {
+          walletAddress: publicKey.toBase58(),
+          marketId: market.marketId,
+          direction: fresh.direction,
+          amountMicro: fresh.amountInMicro,
+          side: opportunity.side,
+          notBeforeSecs: attemptStartedAtSecs,
+        });
+        if (recovered) {
+          await completeCopy(recovered, fresh);
+          return;
+        }
+        setError(confirmationTimeoutMessage("copy"));
+        setPhase("review");
+        return;
+      }
       setError(friendlyTradeError(e, "copy"));
       setPhase("review");
     }

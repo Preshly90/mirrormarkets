@@ -8,11 +8,14 @@ import { useWallet } from "@/components/WalletProvider";
 import { useBalances } from "@/hooks/useBalances";
 import { getSiwsToken } from "@/hooks/useAuth";
 import { getConnection } from "@/lib/solana/connection";
-import { verifyTransaction } from "@/lib/predict/verify";
+import { verifyTransactionWithRetry } from "@/lib/predict/verify";
+import { recoverSentTrade } from "@/lib/predict/recover-sent-trade";
 import { formatHumanUsdc, formatMusdc, formatPrice } from "@/lib/utils/format";
 import {
+  confirmationTimeoutMessage,
   friendlyQuoteError,
   friendlyTradeError,
+  isConfirmationTimeoutError,
   MIN_SOL_FOR_FEES,
   NO_SOL_MESSAGE,
 } from "@/lib/errors/friendly";
@@ -113,6 +116,15 @@ export function TradeTicket({ market }: { market: MarketView }) {
     }
   }
 
+  async function completeTrade(sig: string, q: TradeQuote) {
+    setSignature(sig);
+    setExecutedQuote(q);
+    setPhase("done");
+    await recordTrade(sig, q);
+    await refreshWallet();
+    await balances.refresh();
+  }
+
   async function execute() {
     setError(null);
     setRecordNote(null);
@@ -155,6 +167,9 @@ export function TradeTicket({ market }: { market: MarketView }) {
       setExecutedQuote(fresh);
     }
     setPhase("signing");
+    // Attempt start (minus clock margin): recovery only matches a
+    // transaction that landed during THIS attempt, never an older trade.
+    const attemptStartedAtSecs = Math.floor(Date.now() / 1000) - 10;
     try {
       // RAW micro-units only: send.swap takes (market, direction, amountInMicro, minOutputMicro).
       const sig = await client.send.swap(
@@ -164,7 +179,9 @@ export function TradeTicket({ market }: { market: MarketView }) {
         fresh.minOutMicro,
       );
       setPhase("verifying");
-      const verification = await verifyTransaction(getConnection(), sig, {
+      // Retry the verify: slow RPC indexing can miss a transaction that
+      // has in fact landed. A definitive failure still fails fast.
+      const verification = await verifyTransactionWithRetry(getConnection(), sig, {
         expectedSigner: publicKey.toBase58(),
       });
       if (!verification.ok) {
@@ -172,13 +189,31 @@ export function TradeTicket({ market }: { market: MarketView }) {
         setPhase("idle");
         return;
       }
-      setSignature(sig);
-      setExecutedQuote(fresh);
-      setPhase("done");
-      await recordTrade(sig, fresh);
-      await refreshWallet();
-      await balances.refresh();
+      await completeTrade(sig, fresh);
     } catch (e) {
+      if (isConfirmationTimeoutError(e)) {
+        // The send may have landed and the confirmation was simply lost
+        // (slow connection): re-check on-chain before declaring failure.
+        // sendAndConfirm throws without returning a signature, so the
+        // recovery helper finds the transaction by the wallet's recent
+        // signatures instead.
+        setPhase("verifying");
+        const recovered = await recoverSentTrade(getConnection(), {
+          walletAddress: publicKey.toBase58(),
+          marketId: market.marketId,
+          direction: fresh.direction,
+          amountMicro: fresh.amountInMicro,
+          side,
+          notBeforeSecs: attemptStartedAtSecs,
+        });
+        if (recovered) {
+          await completeTrade(recovered, fresh);
+          return;
+        }
+        setError(confirmationTimeoutMessage("trade"));
+        setPhase("idle");
+        return;
+      }
       setError(friendlyTradeError(e, "trade"));
       setPhase("idle");
     }
