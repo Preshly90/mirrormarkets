@@ -8,6 +8,7 @@ import { WalletConnectNotice } from "@/components/WalletConnectNotice";
 import { WalletProvider } from "@/components/WalletProvider";
 import { WalletBar } from "@/components/WalletBar";
 import { Disclaimer } from "@/components/Disclaimer";
+import { FooterDisclosures } from "@/components/FooterDisclosures";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -99,7 +100,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
 
           <footer className="border-t border-slate-500/20 bg-[#0B1220]">
             <div className="mx-auto max-w-6xl px-4 py-6">
-              <Disclaimer />
+              <Disclaimer dismissible />
+              <FooterDisclosures />
               <p className="mt-4 text-xs leading-relaxed text-slate-500">
                 MirrorMarkets is a hackathon demonstration built 2–8 Dec 2026 for the Solana
                 Perps and Prediction Markets hackathon. It integrates with the PREDICT pm-AMM

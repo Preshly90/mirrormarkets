@@ -22,7 +22,7 @@ export default function AboutPage() {
         </p>
       </div>
 
-      <Disclaimer />
+      <Disclaimer dismissible />
 
       <section>
         <h2 className="text-lg font-bold text-slate-50">Why the pm-AMM?</h2>

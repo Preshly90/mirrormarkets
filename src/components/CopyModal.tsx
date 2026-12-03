@@ -373,7 +373,7 @@ export function CopyModal({
               </p>
             ) : null}
 
-            <Disclaimer className="mt-4" />
+            <Disclaimer dismissible className="mt-4" />
 
             <p className="mt-3 text-xs leading-relaxed text-slate-500">
               Manual approval only: this copy executes only when you sign it, from your own

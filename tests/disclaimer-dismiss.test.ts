@@ -1,19 +1,27 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
+  DISCLAIMER_DISMISSED_EVENT,
   DISCLAIMER_DISMISSED_KEY,
+  DISCLAIMER_SHOWN_EVENT,
   DISCLOSURE_TEXT,
   dismissDisclaimer,
   isDisclaimerDismissed,
+  showDisclaimer,
 } from "@/components/Disclaimer";
 
-// Regression: the "Please read before trading" box on the market-detail
-// page could not be closed — it sat above the trade ticket on every visit.
-// The market-page instance is now dismissible (× button, choice remembered
-// in localStorage). The footer, About and CopyModal instances are never
-// dismissible, so the disclosure always remains reachable in the app.
+// Regression: the "Please read before trading" box could not be closed — it
+// sat above the trade ticket on every visit. Every instance is now
+// dismissible (× button, one shared localStorage key, so dismissing it
+// anywhere hides it everywhere). The footer renders a small "Disclosures"
+// link that clears the dismissal and brings the notice back, so the
+// disclosure is never unreachable in the app.
 
 const DISCLAIMER_SRC = readFileSync("src/components/Disclaimer.tsx", "utf8");
+const FOOTER_DISCLOSURES_SRC = readFileSync(
+  "src/components/FooterDisclosures.tsx",
+  "utf8",
+);
 const MARKET_PAGE = readFileSync("src/app/market/[id]/page.tsx", "utf8");
 const LAYOUT = readFileSync("src/app/layout.tsx", "utf8");
 const ABOUT = readFileSync("src/app/about/page.tsx", "utf8");
@@ -71,11 +79,20 @@ describe("dismissal persistence (localStorage)", () => {
     expect(store.get(DISCLAIMER_DISMISSED_KEY)).toBe("1");
   });
 
+  it("the footer 'Disclosures' link clears the dismissal (re-show)", () => {
+    dismissDisclaimer();
+    expect(isDisclaimerDismissed()).toBe(true);
+    showDisclaimer();
+    expect(isDisclaimerDismissed()).toBe(false);
+    expect(store.has(DISCLAIMER_DISMISSED_KEY)).toBe(false);
+  });
+
   it("never throws without a window (server render)", () => {
     delete (globalThis as Record<string, unknown>).window;
     expect(() => isDisclaimerDismissed()).not.toThrow();
     expect(isDisclaimerDismissed()).toBe(false);
     expect(() => dismissDisclaimer()).not.toThrow();
+    expect(() => showDisclaimer()).not.toThrow();
   });
 });
 
@@ -94,15 +111,31 @@ describe("dismissible wiring", () => {
     expect(DISCLAIMER_SRC).toContain("isDisclaimerDismissed()");
   });
 
-  it("only the market-detail page instance is dismissible", () => {
+  it("all four instances are dismissible (one shared key hides it everywhere)", () => {
     expect(MARKET_PAGE).toContain("<Disclaimer dismissible />");
-    expect(LAYOUT).not.toContain("dismissible");
-    expect(ABOUT).not.toContain("dismissible");
-    expect(COPY_MODAL).not.toContain("dismissible");
+    expect(LAYOUT).toContain("<Disclaimer dismissible />");
+    expect(ABOUT).toContain("<Disclaimer dismissible />");
+    expect(COPY_MODAL).toContain('<Disclaimer dismissible className="mt-4" />');
+  });
+
+  it("instances sync through window events (no reload needed)", () => {
+    expect(DISCLAIMER_DISMISSED_EVENT).toBe("mm:disclaimer-dismissed");
+    expect(DISCLAIMER_SHOWN_EVENT).toBe("mm:disclaimer-shown");
+    expect(DISCLAIMER_SRC).toContain("addEventListener(DISCLAIMER_DISMISSED_EVENT");
+    expect(DISCLAIMER_SRC).toContain("addEventListener(DISCLAIMER_SHOWN_EVENT");
+  });
+
+  it("the footer keeps the disclosure reachable with a 'Disclosures' re-show link", () => {
+    expect(LAYOUT).toContain("<FooterDisclosures />");
+    expect(FOOTER_DISCLOSURES_SRC).toContain("Disclosures");
+    expect(FOOTER_DISCLOSURES_SRC).toContain("showDisclaimer()");
+    // The link only shows while the disclosure is dismissed.
+    expect(FOOTER_DISCLOSURES_SRC).toContain("if (!dismissed) return null;");
+    expect(FOOTER_DISCLOSURES_SRC).toContain("isDisclaimerDismissed()");
   });
 
   it("the footer still renders the disclosure", () => {
-    expect(LAYOUT).toContain("<Disclaimer />");
+    expect(LAYOUT).toContain("<Disclaimer dismissible />");
   });
 
   it("the disclosure wording is unchanged (verbatim from ARCHITECTURE.md §7.1)", () => {
