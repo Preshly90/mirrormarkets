@@ -75,6 +75,10 @@ export async function POST(req: NextRequest) {
   if (!Number.isInteger(copyRatioBps) || copyRatioBps < 0 || copyRatioBps > 10_000) {
     return err("copyRatioBps must be an integer between 0 and 10000.", 400);
   }
+  // Amounts must be positive integers (micro-units). This is the same rule
+  // the copy page's Minimum trade input enforces — 0 is not a valid
+  // minimum (smallest allowed is 1 micro-unit = 0.000001 mUSDC), so the
+  // client never sends 0 and this rule is never hit by a normal save.
   for (const [label, v] of [
     ["maxPerTradeMicro", maxPerTradeMicro],
     ["maxExposureMicro", maxExposureMicro],

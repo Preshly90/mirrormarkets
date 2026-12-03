@@ -6,7 +6,11 @@ import { useMarkets } from "@/hooks/useMarkets";
 import { useAuth, getSiwsToken } from "@/hooks/useAuth";
 import {
   buildCopySettingsPayload,
+  formatMicroAmount,
   parseServerSettingsRow,
+  parseTradeAmountInput,
+  usableMinTradeMicro,
+  validateMinTradeMicro,
   validLeaderAddress,
 } from "@/lib/copy/settings-sync";
 import { opportunitiesUrl, useCopyOpportunities, type CopyOpportunity } from "@/hooks/useCopyOpportunities";
@@ -32,7 +36,9 @@ function loadSettings(): CopySettings {
         copyRatioBps: parsed.copyRatioBps ?? DEMO_COPY_PRESET.copyRatioBps,
         maxPerTradeMicro: parsed.maxPerTradeMicro ?? DEMO_COPY_PRESET.maxPerTradeMicro,
         maxExposureMicro: parsed.maxExposureMicro ?? DEMO_COPY_PRESET.maxExposureMicro,
-        minTradeMicro: parsed.minTradeMicro ?? DEMO_COPY_PRESET.minTradeMicro,
+        // A stale 0 (saved by the old input, which wrote 0 when the field
+        // was cleared) is not a usable minimum — see usableMinTradeMicro.
+        minTradeMicro: usableMinTradeMicro(parsed.minTradeMicro),
         categories: parsed.categories ?? [...DEMO_COPY_PRESET.categories],
         enabled: parsed.enabled ?? true,
       };
@@ -77,6 +83,15 @@ function CopyPageInner() {
     enabled: true,
   }));
   const [savedNote, setSavedNote] = useState<string | null>(null);
+  // Minimum trade input state. The field is free-typing text committed on
+  // blur — its value must NOT be re-derived from settings.minTradeMicro on
+  // every keystroke: that destroyed intermediate typing states (typing
+  // "2.5" collapsed to "25" because the "." keystroke re-rendered as "2",
+  // and clearing the field snapped it to 0, which the server rejects).
+  const [minTradeText, setMinTradeText] = useState(() =>
+    formatMicroAmount(DEMO_COPY_PRESET.minTradeMicro),
+  );
+  const [minTradeError, setMinTradeError] = useState<string | null>(null);
   const { authenticated, signIn, signingIn, error: authError } = useAuth();
   const [syncStatus, setSyncStatus] = useState<"idle" | "syncing" | "saved" | "error">("idle");
   // Debounce the server write: sliders and typing fire save() on every change.
@@ -111,6 +126,13 @@ function CopyPageInner() {
   useEffect(() => {
     setSettings(loadSettings());
   }, []);
+
+  // Keep the Minimum trade text in step with the committed value when it
+  // changes from elsewhere (server load, reset to preset). It does not fire
+  // while typing — settings only change on commit.
+  useEffect(() => {
+    setMinTradeText(formatMicroAmount(settings.minTradeMicro));
+  }, [settings.minTradeMicro]);
 
   // Load the server row for this (follower, leader) pair when one exists —
   // the server is the source of truth once settings have been synced.
@@ -303,6 +325,31 @@ function CopyPageInner() {
     syncTimer.current = setTimeout(() => void syncToServer(next, leaderAddr), 800);
   }
 
+  /** Commit the Minimum trade text on blur/Enter: parse it, reject 0 or an
+   * amount above the max per trade with an on-page message, otherwise save
+   * it (localStorage immediately, server via the debounced sync in save()).
+   * The server only accepts positive integer micro-units, so the field's
+   * minimum is the smallest positive amount (1 micro-unit = 0.000001
+   * mUSDC) — 0 is never sent. */
+  function commitMinTrade() {
+    const parsed = parseTradeAmountInput(minTradeText);
+    if (parsed === null) {
+      setMinTradeError("Minimum trade must be more than 0 mUSDC.");
+      setMinTradeText(formatMicroAmount(settings.minTradeMicro));
+      return;
+    }
+    const error = validateMinTradeMicro(parsed, settings.maxPerTradeMicro);
+    if (error) {
+      setMinTradeError(error);
+      return;
+    }
+    setMinTradeError(null);
+    setMinTradeText(formatMicroAmount(parsed));
+    if (parsed !== settings.minTradeMicro) {
+      save({ ...settings, minTradeMicro: parsed });
+    }
+  }
+
   /** Immediate server save (the "Save to server" button). */
   function saveToServerNow() {
     const leaderAddr = validLeaderAddress(leader);
@@ -452,17 +499,26 @@ function CopyPageInner() {
             <input
               id="copy-min-trade"
               type="number"
-              min={0}
+              min={0.000001}
               step={0.1}
-              value={settings.minTradeMicro / 1_000_000}
-              onChange={(e) =>
-                save({
-                  ...settings,
-                  minTradeMicro: Math.max(0, Math.round(Number(e.target.value) * 1_000_000)),
-                })
-              }
+              value={minTradeText}
+              onChange={(e) => {
+                setMinTradeText(e.target.value);
+                if (minTradeError) setMinTradeError(null);
+              }}
+              onBlur={commitMinTrade}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+              }}
               className="mt-1 w-full rounded-lg border border-slate-500/30 bg-[#151D32] px-3 py-2.5 text-slate-100"
             />
+            {minTradeError ? (
+              <p className="mt-1 text-xs text-amber-300">{minTradeError}</p>
+            ) : (
+              <p className="mt-1 text-xs text-slate-500">
+                Copies smaller than this are skipped. Smallest allowed is 0.000001 mUSDC.
+              </p>
+            )}
           </div>
           <div>
             <label htmlFor="copy-categories" className="block text-sm text-slate-400">

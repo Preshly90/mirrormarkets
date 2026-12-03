@@ -82,6 +82,7 @@ describe("parseServerSettingsRow", () => {
   it("rejects rows with out-of-range or inconsistent amounts", () => {
     expect(parseServerSettingsRow({ ...row, copy_ratio_bps: 10_001 })).toBeNull();
     expect(parseServerSettingsRow({ ...row, max_per_trade_micro: 0 })).toBeNull();
+    expect(parseServerSettingsRow({ ...row, min_trade_micro: 0 })).toBeNull();
     expect(parseServerSettingsRow({ ...row, min_trade_micro: 6_000_000 })).toBeNull();
     expect(parseServerSettingsRow({ ...row, categories: [] })).toBeNull();
     expect(parseServerSettingsRow({ ...row, categories: "Crypto" })).toBeNull();

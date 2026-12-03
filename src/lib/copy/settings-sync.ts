@@ -8,6 +8,7 @@
  * saving nothing. Amounts are raw micro-units (6 dp) throughout.
  */
 import { PublicKey } from "@solana/web3.js";
+import { DEMO_COPY_PRESET } from "@/lib/predict/constants";
 import type { CopySettings } from "./engine";
 
 /** Validate a leader wallet address; returns the normalized base58 or null. */
@@ -51,6 +52,72 @@ export function buildCopySettingsPayload(
     categories: [...settings.categories],
     enabled: settings.enabled,
   };
+}
+
+/**
+ * Minimum trade — client/server agreement (see the "Minimum trade (mUSDC)"
+ * input in src/app/copy/page.tsx):
+ *
+ * The minimum is a POSITIVE amount; the smallest allowed is 1 micro-unit
+ * (0.000001 mUSDC). 0 is not a valid minimum — there is no "no minimum"
+ * mode, the copy engine treats the field as a floor and a 0 floor is
+ * meaningless. Client and server enforce the same rule: POST
+ * /api/copy/settings rejects minTradeMicro <= 0, and parseServerSettingsRow()
+ * below rejects a server row with min_trade_micro <= 0. The input therefore
+ * never sends 0: an empty / zero / negative entry is rejected on the page
+ * with a message and the previous value is kept.
+ *
+ * The input itself is a free-typing text state committed on blur (not a
+ * value re-derived from micro-units on every keystroke): the old controlled
+ * pattern destroyed intermediate typing states — typing "2.5" collapsed to
+ * "25" (the "." keystroke re-rendered as "2") and clearing the field snapped
+ * it to 0, which the server then refused to save.
+ */
+export const MIN_TRADE_MICRO_FLOOR = 1;
+
+/** Format micro-units as the decimal string shown in the input. */
+export function formatMicroAmount(micro: number): string {
+  return String(micro / 1_000_000);
+}
+
+/**
+ * Parse what the user typed into the Minimum trade field into micro-units.
+ * Returns null when the text is not a usable positive amount (empty, not a
+ * number, zero, negative, or so small it rounds to 0 micro-units) — the
+ * caller keeps the previous value and shows a message instead of saving a
+ * 0 the server would reject.
+ */
+export function parseTradeAmountInput(text: string): number | null {
+  const value = Number(text.trim());
+  if (text.trim() === "" || !Number.isFinite(value) || value <= 0) return null;
+  const micro = Math.round(value * 1_000_000);
+  return micro >= MIN_TRADE_MICRO_FLOOR ? micro : null;
+}
+
+/**
+ * Validate a committed minimum trade against the max per trade. Returns an
+ * on-page error message, or null when the minimum is allowed.
+ */
+export function validateMinTradeMicro(
+  minTradeMicro: number,
+  maxPerTradeMicro: number,
+): string | null {
+  if (minTradeMicro > maxPerTradeMicro) {
+    return `Minimum trade (${formatMicroAmount(minTradeMicro)} mUSDC) is above the max per trade (${formatMicroAmount(maxPerTradeMicro)} mUSDC) — lower the minimum or raise the max.`;
+  }
+  return null;
+}
+
+/**
+ * A stored minimum trade is only usable when it is a positive integer
+ * (micro-units) — the same rule POST /api/copy/settings enforces. A stale 0
+ * saved by the old input (clearing the field wrote 0 to localStorage) falls
+ * back to the preset instead of leaving the field stuck at 0.
+ */
+export function usableMinTradeMicro(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0
+    ? value
+    : DEMO_COPY_PRESET.minTradeMicro;
 }
 
 /**
