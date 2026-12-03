@@ -99,7 +99,7 @@ judge.
 
 - GitHub repo: https://github.com/Preshly90/mirrormarkets
 - Live demo: https://mirrormarkets.vercel.app (deployed, Vercel Hobby)
-- Pitch video (max 3 min): _(pending — to be recorded after the browser demo run)_
+- Pitch video (max 3 min): rebuilt and re-recorded 2026-12-03 (2:54.7, 1080p, narrated, 14 segments) — **uploaded to YouTube: https://youtu.be/0XuXrM8mf1U?si=mgq3EavDtyi0Azf1**. Shows the current site with fresh on-chain activity run for the recording (new market, leader trade, follower copy — all verified on-chain).
 - Technical architecture: `ARCHITECTURE.md` in the repo
 
 ## What was built during the hackathon
@@ -156,7 +156,7 @@ deployed PREDICT program's `resolve_market`. Source:
   server-side copy amount caps; chronological position ledger with pro-rata
   cost basis and per-market accuracy; zero-payout claim settlement; a
   `claims` ledger table so recomputes never resurrect claimed balances;
-  atomic nonce consumption. 198/198 unit tests pass. Honest residual
+  atomic nonce consumption. 233/233 unit tests pass (24 files). Honest residual
   limits: the verifier does not prove fair pricing (quoted `expectedOut` is
   not equality-checked — on-chain accrual moves realised price), inspects
   top-level instructions only, and trusts the configured RPC for balances.
