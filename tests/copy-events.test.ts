@@ -18,11 +18,15 @@ const MARKET_ID = 267361431037972;
 const fakeDb = vi.hoisted(() => ({
   marketRow: null as Record<string, unknown> | null,
   existingTrade: null as Record<string, unknown> | null,
+  leaderTrade: null as Record<string, unknown> | null,
+  settingsLookup: null as Record<string, unknown> | null,
+  copyEventLookup: null as Record<string, unknown> | null,
   settingsRows: [] as Record<string, unknown>[],
   exposureEvents: [] as Record<string, unknown>[],
   insertedTrades: [] as Record<string, unknown>[],
   insertedEvents: [] as Record<string, unknown>[],
   upsertedPositions: [] as Record<string, unknown>[],
+  rpcCalls: [] as { name: string; params: Record<string, unknown> }[],
 }));
 
 vi.mock("@/lib/supabase/server", async (importOriginal) => {
@@ -87,23 +91,111 @@ vi.mock("@/lib/supabase/server", async (importOriginal) => {
     async maybeSingle() {
       switch (this.table) {
         case "trades":
+          // Two lookups hit this table: the leader trade by id (copy
+          // attribution) and the existing trade by signature (idempotency).
+          if (this.calls.some((c) => c.startsWith("eq:id:"))) {
+            return { data: fakeDb.leaderTrade, error: null };
+          }
           return { data: fakeDb.existingTrade, error: null };
         case "markets":
           return { data: fakeDb.marketRow, error: null };
         case "positions":
           return { data: null, error: null };
+        case "copy_settings":
+          return { data: fakeDb.settingsLookup, error: null };
+        case "copy_events":
+          return { data: fakeDb.copyEventLookup, error: null };
         default:
           return { data: null, error: null };
       }
     }
   }
 
-  const fakeClient = { from: (table: string) => new FakeQuery(table) };
+  /**
+   * Transactional simulation of public.record_trade (migration 0007):
+   * trade insert + copy-event inserts happen together or not at all.
+   * The route passes VERIFIED on-chain amounts; this fake stores exactly
+   * what it is given, so tests can assert the route derived them.
+   */
+  async function fakeRpc(name: string, params: Record<string, unknown>) {
+    fakeDb.rpcCalls.push({ name, params });
+    if (name !== "record_trade") {
+      return { data: null, error: { message: `unknown function ${name}` } };
+    }
+    if (fakeDb.existingTrade && fakeDb.existingTrade.signature === params.p_signature) {
+      return {
+        data: { created: false, trade: fakeDb.existingTrade, copy_event_ids: [] },
+        error: null,
+      };
+    }
+    const trade = {
+      id: "trade-1",
+      signature: params.p_signature,
+      wallet_id: params.p_wallet_id,
+      wallet_address: params.p_wallet_address,
+      market_id: params.p_market_id,
+      side: params.p_side,
+      direction: params.p_direction,
+      amount_micro: params.p_amount_micro,
+      expected_out_micro: params.p_expected_out_micro,
+      fee_micro: params.p_fee_micro,
+      price_bps: params.p_price_bps,
+      status: "confirmed",
+      slot: params.p_slot,
+      is_copy: params.p_is_copy,
+      leader_trade_id: params.p_leader_trade_id,
+    };
+    fakeDb.insertedTrades.push(trade);
+    const eventIds: string[] = [];
+    const proposals = (params.p_copy_events as { follower_id: string; proposed_amount_micro: number }[] | null) ?? [];
+    proposals.forEach((p, i) => {
+      const event = {
+        id: `event-${i + 1}`,
+        leader_trade_id: trade.id,
+        follower_id: p.follower_id,
+        leader_id: params.p_wallet_id,
+        market_id: params.p_market_id,
+        proposed_amount_micro: p.proposed_amount_micro,
+        status: "pending",
+        idempotency_key: `${trade.id}:${p.follower_id}`,
+      };
+      fakeDb.insertedEvents.push(event);
+      eventIds.push(event.id);
+    });
+    return { data: { created: true, trade, copy_event_ids: eventIds }, error: null };
+  }
+
+  const fakeClient = { from: (table: string) => new FakeQuery(table), rpc: fakeRpc };
   return { ...actual, getServiceClient: () => fakeClient };
 });
 
 vi.mock("@/lib/predict/verify", () => ({
-  verifyTransaction: vi.fn(async () => ({ ok: true, slot: 123 })),
+  // Returns VERIFIED on-chain deltas derived from the expected operation
+  // the route passes in — the record route stores these, never the body.
+  verifyTransaction: vi.fn(
+    async (
+      _connection: unknown,
+      _signature: string,
+      opts?: { expected?: { amountMicro?: number; direction?: string } },
+    ) => {
+      const amountMicro = opts?.expected?.amountMicro ?? 5_000_000;
+      const direction = opts?.expected?.direction ?? "usdcToYes";
+      const outputMicro =
+        direction === "yesToUsdc" ? 3_000_000 : direction === "yesToNo" ? 4_000_000 : 8_000_000;
+      return {
+        ok: true,
+        slot: 123,
+        swap: {
+          inputMicro: amountMicro,
+          outputMicro,
+          inputMint: "in-mint",
+          outputMint: "out-mint",
+          minOutputMicro: 1,
+          txFeeLamports: 5000,
+        },
+      };
+    },
+  ),
 }));
 
 vi.mock("@/lib/solana/connection", () => ({
@@ -158,6 +250,9 @@ describe("POST /api/trades/record — Finding 4 copy events only for buys", () =
   beforeEach(() => {
     fakeDb.marketRow = { market_id: MARKET_ID, category: "Crypto" };
     fakeDb.existingTrade = null;
+    fakeDb.leaderTrade = null;
+    fakeDb.settingsLookup = null;
+    fakeDb.copyEventLookup = null;
     fakeDb.settingsRows = [
       {
         follower_id: walletUuid(FOLLOWER),
@@ -175,6 +270,7 @@ describe("POST /api/trades/record — Finding 4 copy events only for buys", () =
     fakeDb.insertedTrades = [];
     fakeDb.insertedEvents = [];
     fakeDb.upsertedPositions = [];
+    fakeDb.rpcCalls = [];
   });
 
   it("creates a copy event for a leader buy", async () => {
@@ -213,11 +309,51 @@ describe("POST /api/trades/record — Finding 4 copy events only for buys", () =
   });
 
   it("creates no copy event for a copy trade itself", async () => {
-    const res = await postRecord(body({ isCopy: true, leaderTradeId: "trade-leader" }));
+    // A valid copy trade (authorised below) creates no NEW copy events —
+    // no copy-of-copy — but a forged leaderTradeId must be rejected
+    // outright instead of being recorded as a copy.
+    fakeDb.leaderTrade = {
+      id: "11111111-1111-4111-8111-111111111111",
+      wallet_id: walletUuid(LEADER),
+      wallet_address: LEADER,
+      market_id: MARKET_ID,
+      side: "yes",
+      direction: "usdcToYes",
+      is_copy: false,
+    };
+    fakeDb.settingsLookup = { id: "setting-1" };
+    // The copy trade is recorded by the FOLLOWER (their own session), not
+    // the leader — the leader's trade is the thing being copied.
+    const res = await postRecord(
+      body({
+        walletAddress: FOLLOWER,
+        isCopy: true,
+        leaderTradeId: "11111111-1111-4111-8111-111111111111",
+      }),
+      mintSessionJwt(FOLLOWER),
+    );
     expect(res.status).toBe(201);
     const payload = (await res.json()) as { copyEventIds?: string[] };
     expect(payload.copyEventIds).toHaveLength(0);
     expect(fakeDb.insertedEvents).toHaveLength(0);
+    expect(fakeDb.insertedTrades).toHaveLength(1);
+    expect(fakeDb.insertedTrades[0].is_copy).toBe(true);
+    expect(fakeDb.insertedTrades[0].leader_trade_id).toBe("11111111-1111-4111-8111-111111111111");
+  });
+
+  it("rejects a copy trade with a forged leaderTradeId (not a UUID)", async () => {
+    const res = await postRecord(body({ isCopy: true, leaderTradeId: "trade-leader" }));
+    expect(res.status).toBe(400);
+    expect(fakeDb.insertedTrades).toHaveLength(0);
+    expect(fakeDb.rpcCalls).toHaveLength(0);
+  });
+
+  it("rejects a copy trade whose leaderTradeId matches no recorded trade", async () => {
+    const res = await postRecord(
+      body({ isCopy: true, leaderTradeId: "22222222-2222-4222-8222-222222222222" }),
+    );
+    expect(res.status).toBe(400);
+    expect(fakeDb.insertedTrades).toHaveLength(0);
   });
 
   it("creates no copy event for a buy when the follower's category does not match", async () => {
@@ -234,11 +370,15 @@ describe("POST /api/trades/record — Finding 3 auth", () => {
   beforeEach(() => {
     fakeDb.marketRow = { market_id: MARKET_ID, category: "Crypto" };
     fakeDb.existingTrade = null;
+    fakeDb.leaderTrade = null;
+    fakeDb.settingsLookup = null;
+    fakeDb.copyEventLookup = null;
     fakeDb.settingsRows = [];
     fakeDb.exposureEvents = [];
     fakeDb.insertedTrades = [];
     fakeDb.insertedEvents = [];
     fakeDb.upsertedPositions = [];
+    fakeDb.rpcCalls = [];
   });
 
   it("requires a SIWS session (401 without a token)", async () => {

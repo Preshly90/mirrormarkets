@@ -346,7 +346,35 @@ export interface Database {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      /**
+       * Atomic trade + position + copy-event ledger write (migration 0007).
+       * Returns the inserted (or already-existing, on a duplicate
+       * signature) trade row, whether it was created, and the ids of the
+       * copy events inserted in the same transaction.
+       */
+      record_trade: {
+        Args: {
+          p_signature: string;
+          p_wallet_id: string;
+          p_wallet_address: string;
+          p_market_id: number;
+          p_side: string;
+          p_direction: string;
+          p_amount_micro: number;
+          p_expected_out_micro: number;
+          p_fee_micro: number | null;
+          p_price_bps: number | null;
+          p_slot: number | null;
+          p_is_copy: boolean;
+          p_leader_trade_id: string | null;
+          p_copy_events: unknown;
+        };
+        Returns: {
+          created: boolean;
+          trade: Database["public"]["Tables"]["trades"]["Row"];
+          copy_event_ids: string[];
+        };
+      };
     };
   };
 }

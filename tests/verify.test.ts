@@ -114,9 +114,11 @@ interface TxOpts {
   post: ReturnType<typeof bal>[];
   signer?: PublicKey;
   err?: unknown;
+  /** Solana network fee in lamports (tx.meta.fee). */
+  fee?: number;
 }
 
-function makeTx({ instructions, pre, post, signer = WALLET, err = null }: TxOpts) {
+function makeTx({ instructions, pre, post, signer = WALLET, err = null, fee }: TxOpts) {
   return {
     slot: 12345,
     transaction: {
@@ -128,7 +130,7 @@ function makeTx({ instructions, pre, post, signer = WALLET, err = null }: TxOpts
         ],
       },
     },
-    meta: { err, preTokenBalances: pre, postTokenBalances: post },
+    meta: { err, preTokenBalances: pre, postTokenBalances: post, ...(fee !== undefined ? { fee } : {}) },
   } as unknown as ParsedTransactionWithMeta;
 }
 
@@ -173,7 +175,59 @@ describe("verifyTransaction — operation-specific verification (Finding 2)", ()
         amountMicro: 5_000_000,
       },
     });
-    expect(result).toEqual({ ok: true, slot: 12345 });
+    // The verifier returns the ACTUAL on-chain deltas (Workstream B): the
+    // record route stores these, never a client-supplied quote.
+    expect(result).toEqual({
+      ok: true,
+      slot: 12345,
+      swap: {
+        inputMicro: 5_000_000,
+        outputMicro: 4_500_000,
+        inputMint: MUSDC_MINT.toBase58(),
+        outputMint: YES_MINT.toBase58(),
+        minOutputMicro: 4_000_000,
+        txFeeLamports: null,
+      },
+    });
+  });
+
+  it("returns the Solana network fee from tx.meta.fee when present", async () => {
+    const tx = makeTx({ instructions: [swapIx()], pre: SWAP_PRE, post: SWAP_POST, fee: 5000 });
+    const result = await verifyTransaction(mockConnection(tx), "sig", {
+      expectedSigner: WALLET.toBase58(),
+      expected: {
+        operation: "swap",
+        marketId: MARKET_ID,
+        side: "yes",
+        direction: "usdcToYes",
+        amountMicro: 5_000_000,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.swap?.txFeeLamports).toBe(5000);
+    expect(result.swap?.outputMicro).toBe(4_500_000);
+  });
+
+  it("fails closed when an output delta exceeds Number.MAX_SAFE_INTEGER", async () => {
+    const hugePost = [
+      bal(MUSDC_MINT, WALLET, 5_000_000, 0),
+      // +9,007,199,254,740,993 micro-units: above the safe-integer range,
+      // so the verifier must refuse rather than return a lossy number.
+      { ...bal(YES_MINT, WALLET, 0, 1), uiTokenAmount: { amount: "9007199254740993", decimals: 6, uiAmount: 9007199254740993 } },
+    ];
+    const tx = makeTx({ instructions: [swapIx()], pre: SWAP_PRE, post: hugePost });
+    const result = await verifyTransaction(mockConnection(tx), "sig", {
+      expectedSigner: WALLET.toBase58(),
+      expected: {
+        operation: "swap",
+        marketId: MARKET_ID,
+        side: "yes",
+        direction: "usdcToYes",
+        amountMicro: 5_000_000,
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toMatch(/MAX_SAFE_INTEGER/);
   });
 
   it("rejects a swap for a DIFFERENT market", async () => {
@@ -314,7 +368,58 @@ describe("verifyTransaction — operation-specific verification (Finding 2)", ()
       expectedSigner: WALLET.toBase58(),
       expected: { operation: "claim", marketId: MARKET_ID },
     });
-    expect(result).toEqual({ ok: true, slot: 12345 });
+    expect(result).toEqual({
+      ok: true,
+      slot: 12345,
+      claim: {
+        yesBurnMicro: 8_000_000,
+        noBurnMicro: 2_000_000,
+        payoutMicro: 8_000_000,
+        winningSide: "yes",
+      },
+    });
+  });
+
+  it("returns the actual burns and payout when the NO side wins", async () => {
+    // NO burn 2,000,000, YES burn 8,000,000, payout +2,000,000 (= NO burn).
+    const noWinPost = [
+      bal(YES_MINT, WALLET, 0, 0),
+      bal(NO_MINT, WALLET, 0, 1),
+      bal(MUSDC_MINT, WALLET, 3_000_000, 2),
+    ];
+    const tx = makeTx({ instructions: [claimIx()], pre: CLAIM_PRE, post: noWinPost });
+    const result = await verifyTransaction(mockConnection(tx), "sig", {
+      expectedSigner: WALLET.toBase58(),
+      expected: { operation: "claim", marketId: MARKET_ID },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.claim).toEqual({
+      yesBurnMicro: 8_000_000,
+      noBurnMicro: 2_000_000,
+      payoutMicro: 2_000_000,
+      winningSide: "no",
+    });
+  });
+
+  it("reports winningSide null when both burns equal the payout", async () => {
+    const tiedPre = [
+      bal(YES_MINT, WALLET, 3_000_000, 0),
+      bal(NO_MINT, WALLET, 3_000_000, 1),
+      bal(MUSDC_MINT, WALLET, 1_000_000, 2),
+    ];
+    const tiedPost = [
+      bal(YES_MINT, WALLET, 0, 0),
+      bal(NO_MINT, WALLET, 0, 1),
+      bal(MUSDC_MINT, WALLET, 4_000_000, 2),
+    ];
+    const tx = makeTx({ instructions: [claimIx()], pre: tiedPre, post: tiedPost });
+    const result = await verifyTransaction(mockConnection(tx), "sig", {
+      expectedSigner: WALLET.toBase58(),
+      expected: { operation: "claim", marketId: MARKET_ID },
+    });
+    expect(result.ok).toBe(true);
+    expect(result.claim?.winningSide).toBeNull();
+    expect(result.claim?.payoutMicro).toBe(3_000_000);
   });
 
   it("rejects a claim for a DIFFERENT market", async () => {
@@ -435,7 +540,18 @@ describe("verifyTransactionWithRetry", () => {
       attempts: 4,
       sleep: noSleep,
     });
-    expect(result).toEqual({ ok: true, slot: 12345 });
+    expect(result).toEqual({
+      ok: true,
+      slot: 12345,
+      swap: {
+        inputMicro: 5_000_000,
+        outputMicro: 4_500_000,
+        inputMint: MUSDC_MINT.toBase58(),
+        outputMint: YES_MINT.toBase58(),
+        minOutputMicro: 4_000_000,
+        txFeeLamports: null,
+      },
+    });
     expect(calls()).toBe(2);
   });
 

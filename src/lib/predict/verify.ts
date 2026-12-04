@@ -21,18 +21,27 @@
  *   `amountMicro` exactly, the signer's input-token balance fell by exactly
  *   `amountMicro`, and the signer's output-token balance rose by at least the
  *   decoded `min_output` (the slippage bound the user actually signed).
+ *   On success the verifier RETURNS those actual on-chain deltas
+ *   (`swap.inputMicro` / `swap.outputMicro`, with both token mints and the
+ *   signed `min_output`) so callers derive stored amounts, prices and P&L
+ *   from the chain instead of trusting a client-supplied quote.
  * - Claim: the signer's YES and NO token balances only decrease (both sides
  *   are burned by claimWinnings), at least one of them does decrease, and the
  *   signer's mUSDC balance rises by exactly one side's burned amount — i.e.
  *   the payout is 1 mUSDC per winning token, with the winning side being
- *   whichever side's burn matches the payout.
+ *   whichever side's burn matches the payout. On success the verifier
+ *   RETURNS the actual burns and payout (`claim.*`).
  *
  * WHAT IT STILL DOES NOT PROVE:
  * - Fair pricing. A swap is accepted with any output >= the signed
- *   `min_output`; the frontend's pre-trade quote (`expectedOutMicro`) is NOT
- *   equality-checked, because on-chain accrual moves the realised price
- *   between quote and execution. Submitted `feeMicro` / `priceBps` metadata
- *   is not verified either.
+ *   `min_output`; the realised price is whatever the chain produced, and
+ *   callers must derive it from the returned `swap` deltas
+ *   (input / output), never from a client-supplied `expectedOutMicro` /
+ *   `priceBps`. There is no separate on-chain AMM fee transfer to verify:
+ *   the 2% pm-AMM fee is already netted inside the realised output, so the
+ *   only fee the verifier can report directly is the Solana network fee
+ *   (`swap.txFeeLamports`, from `tx.meta.fee`). No `feeMicro` in mUSDC is
+ *   fabricated from the balances.
  * - Market-account state. The market PDA is derived deterministically, not
  *   re-read; the program itself validates the account (the transaction
  *   succeeded), but this verifier does not check reserves, expiry, or the
@@ -65,10 +74,42 @@ import bs58 from "bs58";
 import type { Connection, ParsedTransactionWithMeta } from "@solana/web3.js";
 import { MUSDC_MINT, PROGRAM_ID } from "./constants";
 
+/**
+ * Actual on-chain token movements of a verified swap, derived from the
+ * signer's pre/post token balances — never from the request body.
+ * `inputMicro` is the amount the signer paid, `outputMicro` what the signer
+ * actually received (net of the pm-AMM fee, which has no separate on-chain
+ * transfer). `txFeeLamports` is the Solana network fee (`tx.meta.fee`).
+ */
+export interface VerifiedSwap {
+  inputMicro: number;
+  outputMicro: number;
+  inputMint: string;
+  outputMint: string;
+  minOutputMicro: number;
+  txFeeLamports: number | null;
+}
+
+/**
+ * Actual on-chain token movements of a verified claimWinnings claim.
+ * `winningSide` is null when both sides burned the same amount as the
+ * payout, so the winning side cannot be told apart from the deltas alone.
+ */
+export interface VerifiedClaim {
+  yesBurnMicro: number;
+  noBurnMicro: number;
+  payoutMicro: number;
+  winningSide: "yes" | "no" | null;
+}
+
 export interface TxVerification {
   ok: boolean;
   slot?: number;
   error?: string;
+  /** Present on a verified swap (expected.operation === "swap"). */
+  swap?: VerifiedSwap;
+  /** Present on a verified claim (expected.operation === "claim"). */
+  claim?: VerifiedClaim;
 }
 
 /**
@@ -203,6 +244,19 @@ function bnToBigInt(value: unknown): bigint | null {
   }
 }
 
+/**
+ * A token-balance delta is only usable as a stored amount when it fits in
+ * a JS safe integer (Postgres bigint holds more, but the app reads these
+ * columns back as JS numbers — a delta above 2^53-1 could not round-trip
+ * exactly). Returns null when the value is too large to represent safely.
+ */
+function bigIntToSafeNumber(value: bigint): number | null {
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < -BigInt(Number.MAX_SAFE_INTEGER)) {
+    return null;
+  }
+  return Number(value);
+}
+
 function fail(error: string): TxVerification {
   return { ok: false, error };
 }
@@ -302,6 +356,10 @@ export async function verifyTransaction(
   }
 
   const signer = opts.expectedSigner;
+  // Filled by the branch below on success; returned so callers can store
+  // chain-derived amounts instead of client-supplied ones.
+  let swap: VerifiedSwap | undefined;
+  let claim: VerifiedClaim | undefined;
   if (expected.operation === "swap") {
     if (!expected.direction || !isSwapDirection(expected.direction)) {
       return fail("expected.direction must be one of the six swap directions.");
@@ -358,6 +416,27 @@ export async function verifyTransaction(
         `Output token-balance delta ${outputDelta.toString()} is below the signed min_output ${minOutput.toString()}.`,
       );
     }
+    // All gates passed: return the ACTUAL on-chain deltas. The caller must
+    // store these, never a client-supplied quote. Deltas above the safe
+    // integer range cannot round-trip through the app's JS numbers, so the
+    // verification fails closed instead of returning a lossy amount.
+    const inputMicro = bigIntToSafeNumber(amountIn);
+    const outputMicro = bigIntToSafeNumber(outputDelta);
+    const minOutputMicro = bigIntToSafeNumber(minOutput);
+    if (inputMicro === null || outputMicro === null || minOutputMicro === null) {
+      return fail(
+        "Swap token amounts exceed Number.MAX_SAFE_INTEGER; refusing to return a lossy amount.",
+      );
+    }
+    const txFee = tx.meta?.fee;
+    swap = {
+      inputMicro,
+      outputMicro,
+      inputMint: mintFor(meta.input),
+      outputMint: mintFor(meta.output),
+      minOutputMicro,
+      txFeeLamports: typeof txFee === "number" && Number.isSafeInteger(txFee) ? txFee : null,
+    };
   } else {
     // Claim: claimWinnings burns ALL of the wallet's YES and NO tokens and
     // pays 1 mUSDC per winning token. The winning side is whichever side's
@@ -388,9 +467,35 @@ export async function verifyTransaction(
         `Claim payout mismatch: mUSDC increased by ${collateralDelta.toString()}, but YES burn was ${yesBurn.toString()} and NO burn was ${noBurn.toString()} (payout must equal one side's burn at 1 mUSDC per winning token).`,
       );
     }
+    const yesBurnMicro = bigIntToSafeNumber(yesBurn);
+    const noBurnMicro = bigIntToSafeNumber(noBurn);
+    const payoutMicro = bigIntToSafeNumber(collateralDelta);
+    if (yesBurnMicro === null || noBurnMicro === null || payoutMicro === null) {
+      return fail(
+        "Claim token amounts exceed Number.MAX_SAFE_INTEGER; refusing to return a lossy amount.",
+      );
+    }
+    claim = {
+      yesBurnMicro,
+      noBurnMicro,
+      payoutMicro,
+      // When both sides burned the same amount the payout matches both,
+      // so the winning side cannot be told apart from the deltas alone.
+      winningSide:
+        payoutMicro === yesBurnMicro && payoutMicro === noBurnMicro
+          ? null
+          : payoutMicro === yesBurnMicro
+            ? "yes"
+            : "no",
+    };
   }
 
-  return { ok: true, slot: tx.slot };
+  return {
+    ok: true,
+    slot: tx.slot,
+    ...(swap ? { swap } : {}),
+    ...(claim ? { claim } : {}),
+  };
 }
 
 const NOT_FOUND_ERROR = "Transaction not found on devnet";
