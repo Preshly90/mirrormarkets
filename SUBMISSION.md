@@ -99,7 +99,7 @@ judge.
 
 - GitHub repo: https://github.com/Preshly90/mirrormarkets
 - Live demo: https://mirrormarkets.vercel.app (deployed, Vercel Hobby)
-- Pitch video (max 3 min): rebuilt and re-recorded 2026-12-03 (2:54.7, 1080p, narrated, 14 segments) — **uploaded to YouTube: https://youtu.be/0XuXrM8mf1U?si=mgq3EavDtyi0Azf1**. Shows the current site with fresh on-chain activity run for the recording (new market, leader trade, follower copy — all verified on-chain).
+- Pitch video (max 3 min): rebuilt and re-recorded 2026-12-04 (2:52.0, 1080p, narrated, 14 segments) — **uploaded to YouTube: https://youtu.be/CtR5SqZwcPk?si=ZAJSQ7z9ofv_wEHl**. Shows the current site with the Phase 2 upgrades and fresh on-chain activity run for the recording (new oracle market, leader trade, follower copying the already-open position — all verified on-chain).
 - Technical architecture: `ARCHITECTURE.md` in the repo
 
 ## What was built during the hackathon
