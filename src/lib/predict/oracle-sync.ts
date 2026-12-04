@@ -16,6 +16,7 @@ import { getReadOnlyClient } from "./client";
 import { listMarkets } from "./markets";
 import {
   PYTH_RECEIVER_PROGRAM_ID,
+  checkedBigIntToNumber,
   decodeOracleConfigAccount,
   getSettlementProgram,
   getSettlementProgramId,
@@ -43,8 +44,25 @@ export class SettlementNotDeployedError extends Error {
   }
 }
 
-/** Map a chain OracleMarketConfig to its oracle_markets row. */
-export function oracleConfigToRow(config: OracleMarketConfig): OracleMarketRow {
+/**
+ * Map a chain OracleMarketConfig to its oracle_markets row.
+ *
+ * §5.2: target/observed prices are converted with checkedBigIntToNumber —
+ * a value that does not fit in a JS safe integer throws RangeError instead
+ * of silently losing precision in the index.
+ *
+ * The `existing` row is the already-indexed signature/slot for this market
+ * (written by the settlement indexer, settlement-indexer.ts). The program
+ * writes settle_signature as zeros, so a settled config NEVER carries a
+ * real signature — without the carry-over, every sync would upsert null
+ * over the indexed signature the indexer had just filled in. When the
+ * config has no signature, the indexed values survive; when it ever does
+ * carry one, the chain value wins.
+ */
+export function oracleConfigToRow(
+  config: OracleMarketConfig,
+  existing?: { settle_signature: string | null; settle_slot: number | null } | null,
+): OracleMarketRow {
   return {
     market_id: config.marketId,
     market_pda: config.marketPda,
@@ -52,7 +70,7 @@ export function oracleConfigToRow(config: OracleMarketConfig): OracleMarketRow {
     oracle_program_id: config.oracleProgramId || PYTH_RECEIVER_PROGRAM_ID.toBase58(),
     asset_symbol: config.assetSymbol,
     operator: config.operator,
-    target_price_6dp: Number(config.targetPrice6dp),
+    target_price_6dp: checkedBigIntToNumber(config.targetPrice6dp, "target_price_6dp"),
     expiry_ts: new Date(config.expiryTs * 1000).toISOString(),
     observation_policy: config.observationPolicy,
     observation_window_secs: config.observationWindowSecs,
@@ -62,7 +80,7 @@ export function oracleConfigToRow(config: OracleMarketConfig): OracleMarketRow {
     status: config.status,
     observed_price_raw:
       config.finalPriceRaw !== null && config.finalPriceRaw !== undefined
-        ? Number(config.finalPriceRaw)
+        ? checkedBigIntToNumber(config.finalPriceRaw, "observed_price_raw")
         : null,
     observed_expo: config.finalExpo ?? null,
     observed_at:
@@ -71,8 +89,8 @@ export function oracleConfigToRow(config: OracleMarketConfig): OracleMarketRow {
         : null,
     outcome: config.finalOutcome ?? null,
     fallback: config.fallback,
-    settle_signature: config.settleSignature ?? null,
-    settle_slot: config.settleSlot ?? null,
+    settle_signature: config.settleSignature ?? existing?.settle_signature ?? null,
+    settle_slot: config.settleSlot ?? existing?.settle_slot ?? null,
     creator_wallet: config.creatorWallet,
   };
 }
@@ -82,10 +100,13 @@ export function oracleConfigToRow(config: OracleMarketConfig): OracleMarketRow {
  * Returns null when the market has not settled on-chain — no event is
  * invented for a pending market — and also when the config carries no real
  * settle signature: the program writes settle_signature as ZEROS (it cannot
- * know its own tx signature), so the event row can only be created once the
- * signature is known from the confirmed settle transaction / the emitted
- * SettlementEvent. Until that indexer step exists, settled markets appear
- * in oracle_markets with a null settle_signature and no event row.
+ * know its own tx signature), so in practice this path almost never fires.
+ * The real event rows are created by the settlement indexer
+ * (settlement-indexer.ts), which reads the signature + settler from the
+ * confirmed settle transaction's SettlementEvent and upserts on
+ * settle_signature. This function stays as the fallback for a config that
+ * somehow does carry a signature; its settler stays null because the
+ * config account does not store one.
  */
 export function settlementEventRow(
   config: OracleMarketConfig,
@@ -97,7 +118,7 @@ export function settlementEventRow(
     settle_slot: config.settleSlot ?? null,
     observed_price_raw:
       config.finalPriceRaw !== null && config.finalPriceRaw !== undefined
-        ? Number(config.finalPriceRaw)
+        ? checkedBigIntToNumber(config.finalPriceRaw, "observed_price_raw")
         : null,
     observed_expo: config.finalExpo ?? null,
     observed_at:
@@ -125,6 +146,26 @@ export function readOnlySettlementProvider(connection: Connection): AnchorProvid
   return new AnchorProvider(connection, dummyWallet, { commitment: "confirmed" });
 }
 
+/**
+ * Fetch every OracleMarketConfig from chain, decoded. Shared by the config
+ * sync below and the settlement indexer (settlement-indexer.ts), which
+ * reconciles indexed events against these configs. Throws
+ * SettlementNotDeployedError while the program is not on devnet.
+ */
+export async function fetchOracleConfigs(
+  connection: Connection,
+): Promise<OracleMarketConfig[]> {
+  if (!(await isSettlementProgramDeployed(connection)))
+    throw new SettlementNotDeployedError();
+  const provider = readOnlySettlementProvider(connection);
+  const program = getSettlementProgram(provider);
+  // All wrapper config accounts, decoded by the generated IDL.
+  const all = await settlementAccounts(program).oracleMarketConfig.all();
+  return all.map(({ account }) =>
+    decodeOracleConfigAccount(account as unknown as Record<string, unknown>),
+  );
+}
+
 export interface OracleSyncResult {
   synced: number;
   settled: number;
@@ -140,20 +181,31 @@ export async function syncOracleMarketsFromChain(
   connection: Connection,
   sb: SupabaseClient<Database>,
 ): Promise<OracleSyncResult> {
-  if (!(await isSettlementProgramDeployed(connection)))
-    throw new SettlementNotDeployedError();
-  const provider = readOnlySettlementProvider(connection);
-  const program = getSettlementProgram(provider);
-  // All wrapper config accounts, decoded by the generated IDL.
-  const all = await settlementAccounts(program).oracleMarketConfig.all();
-  const configs: OracleMarketConfig[] = all.map(({ account }) =>
-    decodeOracleConfigAccount(account as unknown as Record<string, unknown>),
-  );
+  const configs = await fetchOracleConfigs(connection);
 
   // One batched pm-AMM read for the parent markets rows (same pattern as
   // POST /api/markets/sync).
   const views = await listMarkets(getReadOnlyClient(connection));
   const byPda = new Map(views.map((v) => [v.pda.toBase58(), v]));
+
+  // Already-indexed settle signatures/slots (filled in by the settlement
+  // indexer) must survive this upsert — the chain config never carries a
+  // real signature, so without the carry-over every sync would null them.
+  // A missing row / failed read just means "nothing to carry over".
+  const existingSigs = new Map<number, { settle_signature: string | null; settle_slot: number | null }>();
+  try {
+    const { data } = await sb
+      .from("oracle_markets")
+      .select("market_id,settle_signature,settle_slot");
+    for (const row of data ?? []) {
+      existingSigs.set(row.market_id, {
+        settle_signature: row.settle_signature,
+        settle_slot: row.settle_slot,
+      });
+    }
+  } catch {
+    /* carry-over is best-effort; the upsert below still runs */
+  }
 
   const marketRows: MarketRow[] = [];
   const oracleRows: OracleMarketRow[] = [];
@@ -172,7 +224,7 @@ export async function syncOracleMarketsFromChain(
         winning_side: view.account.winningSide,
       });
     }
-    oracleRows.push(oracleConfigToRow(config));
+    oracleRows.push(oracleConfigToRow(config, existingSigs.get(config.marketId) ?? null));
     const event = settlementEventRow(config);
     if (event) eventRows.push(event);
   }

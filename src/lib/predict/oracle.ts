@@ -67,7 +67,39 @@ import {
   parsePriceFeedMessage,
 } from "@pythnetwork/price-service-sdk";
 
-/** Wormhole core bridge program (devnet/mainnet) — guardian-set PDA base. */
+/**
+ * Checked bigint/BN → number conversions (§5.2 app side).
+ *
+ * The sync path stores chain integers in Postgres `bigint` columns via the
+ * Supabase client, whose TS types are `number` — so a conversion happens
+ * somewhere. It must NEVER be a silent `Number(bigint)` / `BN.toNumber()`
+ * on a value that does not fit in a JS safe integer: a huge target price or
+ * observed price would silently lose precision and the indexed row would
+ * disagree with the chain. These helpers throw a RangeError naming the
+ * field instead. Callers on the sync path let that propagate (the sync
+ * fails loudly rather than indexing a wrong price); display-only code
+ * (fromTarget6dp / confPct below) is explicitly out of scope — it renders
+ * human prices that creation-time validation already bounds.
+ */
+export function checkedBigIntToNumber(value: bigint, field: string): number {
+  if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new RangeError(
+      `Oracle value ${field} = ${value.toString()} does not fit in a JS safe ` +
+        `integer; refusing to truncate it for the index.`,
+    );
+  }
+  return Number(value);
+}
+
+/** BN variant of checkedBigIntToNumber (Anchor decodes u64/i64 as BN). */
+export function checkedBnToNumber(bn: BN, field: string): number {
+  return checkedBigIntToNumber(BigInt(bn.toString()), field);
+}
+
+/** i64 read from a raw account buffer (e.g. a Pyth publish_time) → number. */
+export function checkedI64ToNumber(value: bigint, field: string): number {
+  return checkedBigIntToNumber(value, field);
+}
 export const WORMHOLE_PROGRAM_ID = new PublicKey(
   "HDwcJBJXjL9FpJ7UBsYBtaDjsBUhuLCUYoz3zr8SWWaQ",
 );
@@ -293,7 +325,11 @@ export function toTarget6dp(targetPriceUsd: number): bigint {
   return BigInt(Math.round(targetPriceUsd * 1_000_000));
 }
 
-/** Micro-units (6dp) -> USD human units for display. */
+/** Micro-units (6dp) -> USD human units for display.
+ *  Display-only (§5.2): this Number() is NOT on the sync path — the index
+ *  uses checkedBigIntToNumber. A target/price too large for a safe integer
+ *  would render imprecisely here, but creation-time validation bounds
+ *  targets to sane human prices, so this never feeds a decision. */
 export function fromTarget6dp(targetPrice6dp: bigint | number): number {
   return Number(targetPrice6dp) / 1_000_000;
 }
@@ -302,6 +338,15 @@ export function fromTarget6dp(targetPrice6dp: bigint | number): number {
  * Normalise a Pyth price (raw int + expo) to the config's fixed scale
  * (USD 6dp). Returns null for a non-positive price or an absurd exponent —
  * the program rejects those too (§4.5 step 4).
+ *
+ * MARKET RULE — truncation direction: downscaling divides by a power of 10
+ * and TRUNCATES TOWARD ZERO (integer division, never rounding). Prices are
+ * always positive here, so truncation is a round-DOWN: the sub-cent
+ * remainder is dropped, never rounded up. This is deterministic and matches
+ * the program's Rust `normalize_price` exactly (checked_div on i128), so
+ * the on-chain outcome comparison and this TS mirror always agree — both
+ * compare the same truncated integers. The loss is at most one unit of the
+ * target scale (< $0.000001 at 6dp), never an ambiguity about the outcome.
  */
 export function normalizePriceTo6dp(
   priceRaw: bigint,
@@ -495,7 +540,9 @@ export function parsePriceUpdateV2(data: Buffer | Uint8Array): PushFeedPrice | n
   const priceRaw = buf.readBigInt64LE(73);
   const confRaw = buf.readBigUInt64LE(81);
   const expo = buf.readInt32LE(89);
-  const publishTime = Number(buf.readBigInt64LE(93));
+  // Checked: a publish_time past 2^53 seconds is not a real timestamp; fail
+  // loudly instead of indexing a rounded one (§5.2).
+  const publishTime = checkedI64ToNumber(buf.readBigInt64LE(93), "publish_time");
   return { priceRaw, confRaw, expo, publishTime };
 }
 
@@ -599,23 +646,34 @@ export function decodeOracleConfigAccount(
   const sigBytes = f("settleSignature", "settle_signature") as number[];
   const sigIsZero = sigBytes.every((b) => b === 0);
   return {
-    marketId: (f("marketId", "market_id") as BN).toNumber(),
+    marketId: checkedBnToNumber(f("marketId", "market_id") as BN, "market_id"),
     marketPda: (f("marketPda", "market_pda") as PublicKey).toBase58(),
     pythFeedId: feedId,
     oracleProgramId: (f("oracleProgramId", "oracle_program_id") as PublicKey).toBase58(),
     assetSymbol: f("assetSymbol", "asset_symbol") as string,
     operator,
     targetPrice6dp: BigInt((f("targetPrice", "target_price") as BN).toString()),
-    expiryTs: (f("expiryTs", "expiry_ts") as BN).toNumber(),
+    expiryTs: checkedBnToNumber(f("expiryTs", "expiry_ts") as BN, "expiry_ts"),
     observationPolicy: policy,
-    observationWindowSecs: (f("observationWindowSecs", "observation_window_secs") as BN).toNumber(),
-    maxStalenessSecs: (f("maxStalenessSecs", "max_staleness_secs") as BN).toNumber(),
+    observationWindowSecs: checkedBnToNumber(
+      f("observationWindowSecs", "observation_window_secs") as BN,
+      "observation_window_secs",
+    ),
+    maxStalenessSecs: checkedBnToNumber(
+      f("maxStalenessSecs", "max_staleness_secs") as BN,
+      "max_staleness_secs",
+    ),
     maxConfBps: f("maxConfBps", "max_conf_bps") as number,
-    settleTimeoutSecs: (f("settleTimeoutSecs", "settle_timeout_secs") as BN).toNumber(),
+    settleTimeoutSecs: checkedBnToNumber(
+      f("settleTimeoutSecs", "settle_timeout_secs") as BN,
+      "settle_timeout_secs",
+    ),
     status,
     finalPriceRaw: settled ? BigInt((f("finalPrice", "final_price") as BN).toString()) : null,
     finalExpo: settled ? (f("finalExpo", "final_expo") as number) : null,
-    finalPublishTime: settled ? (f("finalPublishTime", "final_publish_time") as BN).toNumber() : null,
+    finalPublishTime: settled
+      ? checkedBnToNumber(f("finalPublishTime", "final_publish_time") as BN, "final_publish_time")
+      : null,
     finalOutcome: outcomeRaw
       ? outcomeRaw.yes !== undefined
         ? "yes"
@@ -623,7 +681,9 @@ export function decodeOracleConfigAccount(
       : null,
     settleSignature:
       settled && !sigIsZero ? bs58.encode(Buffer.from(sigBytes)) : null,
-    settleSlot: settled ? (f("settleSlot", "settle_slot") as BN).toNumber() : null,
+    settleSlot: settled
+      ? checkedBnToNumber(f("settleSlot", "settle_slot") as BN, "settle_slot")
+      : null,
     fallback: raw.fallback as boolean,
     creatorWallet: (f("creatorWallet", "creator_wallet") as PublicKey).toBase58(),
   };

@@ -80,6 +80,35 @@ describe("oracleConfigToRow", () => {
     expect(row.fallback).toBe(true);
     expect(row.outcome).toBe("no");
   });
+
+  it("throws loudly (§5.2) on a target price past 2^53 instead of rounding it", () => {
+    expect(() =>
+      oracleConfigToRow(settledConfig({ targetPrice6dp: BigInt(2) ** BigInt(53) + BigInt(1) })),
+    ).toThrow(RangeError);
+  });
+
+  it("carries over the indexed settle signature when the config has none (§5.1)", () => {
+    // The program writes settle_signature as zeros, so a settled config
+    // never carries one — without the carry-over, every sync would upsert
+    // null over the signature the indexer had just filled in.
+    const row = oracleConfigToRow(settledConfig({ settleSignature: null, settleSlot: null }), {
+      settle_signature: "5xYPb8VhRzY9qJ3kL2mN4pQ6sT8uV0wX1yZ2aB3cD4eF5gH6iJ7kL8mN9oP0qR1s",
+      settle_slot: 123456,
+    });
+    expect(row.settle_signature).toBe(
+      "5xYPb8VhRzY9qJ3kL2mN4pQ6sT8uV0wX1yZ2aB3cD4eF5gH6iJ7kL8mN9oP0qR1s",
+    );
+    expect(row.settle_slot).toBe(123456);
+  });
+
+  it("prefers the chain signature when the config ever carries one", () => {
+    const row = oracleConfigToRow(settledConfig(), {
+      settle_signature: "other-signature",
+      settle_slot: 1,
+    });
+    expect(row.settle_signature).toBe(settledConfig().settleSignature);
+    expect(row.settle_slot).toBe(123456);
+  });
 });
 
 describe("settlementEventRow", () => {
@@ -92,6 +121,12 @@ describe("settlementEventRow", () => {
     expect(event?.observed_price_raw).toBe(7_231_000_000);
     expect(event?.outcome).toBe("yes");
     expect(event?.fallback).toBe(false);
+  });
+
+  it("throws loudly (§5.2) on an observed price past 2^53 instead of rounding it", () => {
+    expect(() =>
+      settlementEventRow(settledConfig({ finalPriceRaw: BigInt(2) ** BigInt(53) + BigInt(1) })),
+    ).toThrow(RangeError);
   });
 
   it("emits nothing for a pending market — no event is invented", () => {

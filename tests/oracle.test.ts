@@ -110,6 +110,21 @@ describe("target price scaling", () => {
     expect(normalizePriceTo6dp(BigInt(100), -19)).toBeNull();
     expect(normalizePriceTo6dp(BigInt(100), 1)).toBeNull();
   });
+
+  it("truncates toward zero on downscale (market rule, §5.2): sub-cent remainder is dropped, never rounded up", () => {
+    // $72.31000099 at expo -8: the 99 sub-cent units are dropped.
+    expect(normalizePriceTo6dp(BigInt(7_231_000_099), -8)).toBe(BigInt(72_310_000));
+    // $72.31000999: truncates to 72,310,009 micro-units, never rounds to 72,310,010.
+    expect(normalizePriceTo6dp(BigInt(7_231_000_999), -8)).toBe(BigInt(72_310_009));
+    // Same truncation the Rust checked_div performs, so the outcome
+    // comparison on truncated integers is deterministic on both sides.
+    expect(
+      outcomeForPrice("at_or_above", normalizePriceTo6dp(BigInt(7_231_000_099), -8) as bigint, BigInt(72_310_000)),
+    ).toBe("yes");
+    expect(
+      outcomeForPrice("above", normalizePriceTo6dp(BigInt(7_231_000_099), -8) as bigint, BigInt(72_310_000)),
+    ).toBe("no");
+  });
 });
 
 describe("outcomeForPrice — equality is defined by the operator", () => {
@@ -479,5 +494,39 @@ describe("decodeOracleConfigAccount", () => {
     // maps to null — never a fake signature.
     expect(config.settleSignature).toBeNull();
     expect(config.settleSlot).toBeNull();
+  });
+
+  it("throws loudly (§5.2) instead of silently rounding an id past 2^53", () => {
+    const feedBytes = Array.from(
+      Buffer.from(PYTH_FEEDS.SOL.feedId.replace(/^0x/, ""), "hex"),
+    );
+    const raw = {
+      market_id: new BN((BigInt(2) ** BigInt(53) + BigInt(1)).toString()),
+      market_pda: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
+      pyth_feed_id: feedBytes,
+      oracle_program_id: PYTH_RECEIVER_PROGRAM_ID,
+      asset_symbol: "SOL",
+      operator: { above: {} },
+      target_price: new BN("100000000"),
+      target_expo: -6,
+      expiry_ts: new BN(1_765_000_000),
+      observation_policy: { atExpiry: {} },
+      observation_window_secs: new BN(3600),
+      max_staleness_secs: new BN(300),
+      max_conf_bps: 200,
+      settle_timeout_secs: new BN(604800),
+      status: { pending: {} },
+      final_price: new BN(0),
+      final_expo: 0,
+      final_publish_time: new BN(0),
+      final_outcome: null,
+      settle_signature: Array(64).fill(0),
+      settle_slot: new BN(0),
+      fallback: false,
+      creator_wallet: new PublicKey("11111111111111111111111111111111"),
+    };
+    expect(() =>
+      decodeOracleConfigAccount(raw as unknown as Record<string, unknown>),
+    ).toThrow(RangeError);
   });
 });

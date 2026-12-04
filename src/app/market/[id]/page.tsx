@@ -11,6 +11,7 @@ import { Disclaimer } from "@/components/Disclaimer";
 import { EmptyState } from "@/components/EmptyState";
 import { AccountLink } from "@/components/TxLink";
 import { OracleSettlementPanel } from "@/components/OracleSettlementPanel";
+import { ResolutionReceipt } from "@/components/ResolutionReceipt";
 import { ResolutionBadge } from "@/components/OracleBadge";
 import { formatMusdc, formatPrice, formatTimeLeft } from "@/lib/utils/format";
 import { cn } from "@/lib/utils/cn";
@@ -178,12 +179,19 @@ export default function MarketDetailPage({
             ) : null}
           </div>
         ) : (
-          <OracleSettlementPanel
-            market={market}
-            row={oracle.row}
-            chainConfig={oracle.chainConfig}
-            chainError={oracle.chainError}
-          />
+          <>
+            <OracleSettlementPanel
+              market={market}
+              row={oracle.row}
+              chainConfig={oracle.chainConfig}
+              chainError={oracle.chainError}
+            />
+            <ResolutionReceipt
+              config={oracle.chainConfig}
+              row={oracle.row}
+              event={oracle.event}
+            />
+          </>
         )}
 
         {publicKey ? (
