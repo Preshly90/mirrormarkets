@@ -135,7 +135,20 @@ vi.mock("@/lib/supabase/server", async (importOriginal) => {
 vi.mock("@/lib/predict/verify", () => ({
   verifyTransaction: vi.fn(async (...args: unknown[]) => {
     fakeDb.verifyCalls.push(args);
-    return { ok: true, slot: 999 };
+    // Verified on-chain deltas for the 2.5 mUSDC follower buy: 4m YES
+    // tokens out (the mock's fixed executed amount in BODY below).
+    return {
+      ok: true,
+      slot: 999,
+      swap: {
+        inputMicro: 2_500_000,
+        outputMicro: 4_000_000,
+        inputMint: "musdc",
+        outputMint: "yes",
+        minOutputMicro: 3_900_000,
+        txFeeLamports: 5000,
+      },
+    };
   }),
 }));
 
@@ -160,6 +173,7 @@ vi.mock("@/lib/api/profiles", () => ({
 
 // Imported AFTER the mocks so the route picks them up.
 import { POST } from "@/app/api/copy/execute/route";
+import { verifyTransaction } from "@/lib/predict/verify";
 
 function freshEvent(over: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -289,6 +303,32 @@ describe("POST /api/copy/execute — Finding 1 idempotency", () => {
     expect(row.is_copy).toBe(true);
     expect(row.leader_trade_id).toBe("trade-leader");
     expect(row.amount_micro).toBe(2_500_000);
+  });
+
+  it("stores the VERIFIED on-chain output, not null and not the leader's price", async () => {
+    // Phase 2: copy/execute used to insert expected_out_micro: null and
+    // the leader's price_bps — the only null-output rows in the ledger.
+    // The verifier's actual deltas (2.5m mUSDC in -> 4m tokens out) are
+    // now stored, with the price derived from them (2.5/4 = 6250 bps),
+    // not the leader's 5000 bps.
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(200);
+    expect(fakeDb.insertedTrades).toHaveLength(1);
+    const row = fakeDb.insertedTrades[0];
+    expect(row.expected_out_micro).toBe(4_000_000);
+    expect(row.price_bps).toBe(6250);
+    expect(row.fee_micro).toBeNull();
+  });
+
+  it("fails closed when verification returns no swap deltas (no null-output row)", async () => {
+    vi.mocked(verifyTransaction).mockResolvedValueOnce({ ok: true, slot: 999 });
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/did not return verified on-chain swap amounts/);
+    expect(fakeDb.insertedTrades).toHaveLength(0);
+    expect(fakeDb.updatedEvents).toHaveLength(0);
   });
 
   it("rejects 409 when the existing trade does not match the copy event", async () => {

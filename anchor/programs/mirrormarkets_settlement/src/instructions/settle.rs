@@ -29,7 +29,7 @@ pub struct Settle<'info> {
         seeds = [ORACLE_CONFIG_SEED, market.key().as_ref()],
         bump,
     )]
-    pub config: Account<'info, OracleMarketConfig>,
+    pub config: Box<Account<'info, OracleMarketConfig>>,
 
     /// CHECK: market-authority PDA; verified by the seeds constraint and
     /// used as the `resolve_market` signer via `invoke_signed`.
@@ -46,18 +46,54 @@ pub struct Settle<'info> {
     /// Pause switch; must be initialized once via `initialize_pause`.
     pub pause_config: Account<'info, SettlementPause>,
 
+    /// Global policy (§2.1 verification level, §2.2 fallback age bound).
+    /// Must be initialized once via `initialize_global_config`.
+    pub global_config: Box<Account<'info, SettlementConfig>>,
+
+    /// CHECK: dispute account for this market, if one exists. May be an
+    /// uninitialized account (no dispute ever posted) — read in the
+    /// handler; an Active dispute blocks settlement.
+    pub dispute: UncheckedAccount<'info>,
+
     /// CHECK: must be the deployed pm-AMM program; verified in the handler.
     pub pm_amm_program: UncheckedAccount<'info>,
 }
 
 /// Shared pre-checks for `settle` and `settle_timeout_fallback`:
-/// pause, market identity (PDA, id, authority, expiry match), and that the
-/// market is not already resolved. Returns `(market, now)`.
+/// pause, market identity (PDA, id, authority, expiry match), that the
+/// market is not already resolved, and that no dispute is Active.
+/// Returns `(market, now)`.
+///
+/// DETERMINISM (§2.2): the observation rule is pinned in the market's
+/// immutable terms — AtExpiry settles only on the FIRST observation at
+/// or after expiry (the boundary-straddling update; see pyth.rs), and
+/// first-valid-settle-wins is enforced here (config `Pending` + pm-AMM
+/// `resolved == false`) and by pm-AMM itself, so callers cannot
+/// re-settle a Settled market or pick among observations for a different
+/// outcome. Missing observations: the market stays `Pending` and anyone
+/// may retry; `redeem_pair` remains the exit. Delayed updates are
+/// governed by the same window/staleness bounds. Confidence thresholds
+/// are enforced in `validate_observation` on every path.
 pub fn load_market_for_settlement(ctx: &Context<Settle>) -> Result<(PmMarket, i64)> {
     require!(
         !ctx.accounts.pause_config.paused,
         SettlementError::Paused
     );
+    // §4.1: an Active dispute blocks ordinary oracle settlement, and so
+    // does an Upheld one (an upheld challenge means the market's
+    // settlement is not trusted — the refund path opens instead).
+    // Rejected / Expired disputes unblock settlement.
+    if let Some(dispute) = crate::instructions::dispute::read_dispute(&ctx.accounts.dispute)? {
+        require!(
+            dispute.status != DisputeStatus::Active
+                && dispute.status != DisputeStatus::Upheld,
+            SettlementError::DisputeActive
+        );
+        require!(
+            dispute.market_pda == ctx.accounts.market.key(),
+            SettlementError::InvalidMarketAccount
+        );
+    }
     require_keys_eq!(
         ctx.accounts.pm_amm_program.key(),
         PM_AMM_PROGRAM_ID,
@@ -174,8 +210,14 @@ pub fn settle(mut ctx: Context<Settle>) -> Result<()> {
 
     // 2. (Already settled — checked in `load_market_for_settlement`.)
 
-    // 3. Oracle owner + feed. Deserialized with the receiver SDK.
-    let price_update = parse_price_update(&ctx.accounts.price_update, &oracle_program_id)?;
+    // 3. Oracle owner + feed + §2.1 verification level, enforced BEFORE
+    //    any price is read. Deserialized with the receiver SDK.
+    let price_update = parse_price_update_checked(
+        &ctx.accounts.price_update,
+        &oracle_program_id,
+        ctx.accounts.global_config.require_full,
+        ctx.accounts.global_config.min_partial_signatures,
+    )?;
     require!(
         price_update.price_message.feed_id == pyth_feed_id,
         SettlementError::WrongFeed
@@ -186,25 +228,34 @@ pub fn settle(mut ctx: Context<Settle>) -> Result<()> {
     validate_observation(obs.price, obs.conf, obs.expo, max_conf_bps)?;
 
     // 5. Publish time vs policy. Future publish times are always rejected.
+    //    All timestamp arithmetic is checked (§5.2) — no `as i64` casts.
     require!(obs.publish_time <= now, SettlementError::FuturePublishTime);
     match observation_policy {
         ObservationPolicy::AtExpiry => {
+            let window_end = checked_add_i64(
+                market.end_ts,
+                to_i64_checked(observation_window_secs)?,
+            )?;
             require!(
-                obs.publish_time >= market.end_ts
-                    && obs.publish_time
-                        <= market
-                            .end_ts
-                            .checked_add(observation_window_secs as i64)
-                            .ok_or(SettlementError::ArithmeticError)?,
+                obs.publish_time >= market.end_ts && obs.publish_time <= window_end,
                 SettlementError::ObservationOutsideWindow
+            );
+            // §2.2 deterministic pin: only the FIRST observation at or
+            // after expiry settles (prev_publish_time < end_ts). A later
+            // in-window update is a different observation and is rejected.
+            require!(
+                is_boundary_observation(
+                    previous_publish_time(&price_update),
+                    obs.publish_time,
+                    market.end_ts
+                ),
+                SettlementError::NotBoundaryObservation
             );
         }
         ObservationPolicy::AtSettlement => {
-            let age = now
-                .checked_sub(obs.publish_time)
-                .ok_or(SettlementError::ArithmeticError)?;
+            let age = checked_sub_i64(now, obs.publish_time)?;
             require!(
-                age <= max_staleness_secs as i64,
+                age <= to_i64_checked(max_staleness_secs)?,
                 SettlementError::StalePrice
             );
         }
@@ -212,9 +263,14 @@ pub fn settle(mut ctx: Context<Settle>) -> Result<()> {
 
     // 6. (Confidence — checked in step 4 via `validate_observation`.)
 
-    // 7. Outcome.
-    let price_norm = normalize_price(obs.price, obs.expo, target_expo)?;
-    let outcome_yes = apply_operator(operator, price_norm, target_price);
+    // 7. Outcome — exact integer comparison (§5.2, no truncation).
+    let outcome_yes = apply_operator_exact(
+        operator,
+        obs.price,
+        obs.expo,
+        target_price,
+        target_expo,
+    )?;
 
     // 8–10. Atomic CPI + record + event.
     finalize_settlement(&mut ctx, market_id, market_pda, outcome_yes, obs, false)

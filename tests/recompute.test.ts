@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { mintSessionJwt, walletUuid } from "@/lib/supabase/server";
 
-// Regression (audit Findings 3, 6, 8):
+// Regression (audit Findings 3, 6, 8; Phase 2 cross-side):
 // - Finding 8: /api/stats/recompute must consume the `claims` table — a
 //   market with a verified claim row can never hold tokens again, even
 //   when its positions row was never marked claimed.
@@ -11,6 +11,10 @@ import { mintSessionJwt, walletUuid } from "@/lib/supabase/server";
 //   into VerifiedTrade so the ledger treats a sell's amount as outcome
 //   tokens (not USDC stake) and a buy's tokens as expected_out_micro.
 // - Finding 3: the wallet comes from the SIWS session, never the body.
+// - Phase 2: cross-side swaps (yesToNo/noToYes) are rebalancing, not new
+//   stake — they must be excluded from stats stake/accuracy/trade count
+//   AND from the position rebuild, exactly as /api/trades/record excludes
+//   them from positions.
 
 process.env.SUPABASE_JWT_SECRET = "test-jwt-secret-for-recompute-tests";
 
@@ -186,6 +190,69 @@ describe("POST /api/stats/recompute", () => {
     expect(pos.cost_basis_micro).toBe(2_500_000);
     expect(pos.realized_pnl_micro).toBe(500_000);
     expect(pos.claimed).toBe(false);
+  });
+
+  it("excludes a cross-side swap from stats stake/accuracy and from positions", async () => {
+    // Buy 5 mUSDC -> 8m YES tokens, then swap 4m YES -> 3m NO tokens.
+    // The swap is rebalancing, not a new prediction: it must not add its
+    // 4m input tokens as stake, must not count as a second trade, and
+    // must leave the YES position exactly as the buy left it (record
+    // touches no position for cross-side swaps, and neither may this
+    // rebuild). Market resolved YES (mocked fetchMarkets).
+    // Without the exclusion the swap would read as a 4m "buy": stake 9m,
+    // realised +2m, trades 2.
+    fakeDb.tradeRows = [
+      trade(),
+      trade({
+        direction: "yesToNo",
+        amount_micro: 4_000_000,
+        expected_out_micro: 3_000_000,
+        price_bps: null,
+        created_at: "2026-12-02T00:01:00.000Z",
+      }),
+    ];
+
+    const res = await postRecompute({ walletAddress: WALLET });
+    expect(res.status).toBe(200);
+    expect(fakeDb.upsertedStats).toHaveLength(1);
+    const stats = fakeDb.upsertedStats[0];
+    expect(stats.total_staked_micro).toBe(5_000_000);
+    // 8m winning tokens - 5m cost.
+    expect(stats.realized_pnl_micro).toBe(3_000_000);
+    expect(stats.trades_count).toBe(1);
+    expect(stats.resolved_count).toBe(1);
+    expect(stats.correct_count).toBe(1);
+
+    expect(fakeDb.upsertedPositions).toHaveLength(1);
+    const pos = fakeDb.upsertedPositions[0];
+    expect(pos.side).toBe("yes");
+    expect(pos.yes_balance_micro).toBe(8_000_000);
+    expect(pos.cost_basis_micro).toBe(5_000_000);
+  });
+
+  it("a cross-side-only wallet has no stake, no prediction and no position", async () => {
+    // No buy ever happened on this market — only a yesToNo rebalance.
+    // Nothing was deployed, nothing was predicted, no position exists.
+    fakeDb.tradeRows = [
+      trade({
+        direction: "yesToNo",
+        amount_micro: 4_000_000,
+        expected_out_micro: 3_000_000,
+        price_bps: null,
+      }),
+    ];
+
+    const res = await postRecompute({ walletAddress: WALLET });
+    expect(res.status).toBe(200);
+    expect(fakeDb.upsertedStats).toHaveLength(1);
+    const stats = fakeDb.upsertedStats[0];
+    expect(stats.total_staked_micro).toBe(0);
+    expect(stats.realized_pnl_micro).toBe(0);
+    expect(stats.trades_count).toBe(0);
+    expect(stats.resolved_count).toBe(0);
+    expect(stats.correct_count).toBe(0);
+    expect(stats.roi_bps).toBeNull();
+    expect(fakeDb.upsertedPositions).toHaveLength(0);
   });
 
   it("a claims-table row settles the position even when the positions row was never marked claimed", async () => {

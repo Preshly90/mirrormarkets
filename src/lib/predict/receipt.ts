@@ -94,6 +94,20 @@ export interface ResolutionReceipt {
   confidence: UnavailableField & { enforcedBoundBps: number };
   /** Verification level — not recorded on-chain until Phase 2 (§2.1). */
   verificationLevel: UnavailableField;
+  /**
+   * Refund (§4.2) — a settled market can never be refunded, so this is
+   * always `available: false` on a receipt (receipts only exist for
+   * settled markets). The escrow balance is recorded when the caller
+   * supplies it (live escrow ATA read); otherwise it is null and
+   * `escrowKnown` is false — never invented. A settled market's escrow,
+   * if one was ever funded, simply never pays out.
+   */
+  refund: {
+    available: false;
+    reason: string;
+    escrowBalanceMicro: string | null;
+    escrowKnown: boolean;
+  };
   settlement: {
     signature: string | null;
     slot: number | null;
@@ -139,7 +153,16 @@ export function formatScaledInteger(raw: bigint, expo: number): string {
 export function buildResolutionReceipt(
   config: OracleMarketConfig,
   event: SettlementEventRow | null,
-  opts: { generatedAt?: string; configSource?: "chain" | "indexed_cache" } = {},
+  opts: {
+    generatedAt?: string;
+    configSource?: "chain" | "indexed_cache";
+    /**
+     * Live refund-escrow ATA balance (micro-units) when the caller has
+     * read it; omit (or pass null) when it was not read — the receipt
+     * then records the escrow as unknown rather than inventing a value.
+     */
+    refundEscrowBalanceMicro?: bigint | null;
+  } = {},
 ): ResolutionReceipt | null {
   if (config.status !== "settled") return null;
 
@@ -248,6 +271,21 @@ export function buildResolutionReceipt(
       status: "not_recorded_on_chain",
       value: null,
       note: VERIFICATION_LEVEL_NOT_RECORDED_NOTE,
+    },
+    refund: {
+      available: false,
+      reason:
+        "This market settled, so payouts are final and no refund can ever " +
+        "be paid on it — the §4.2 refund path is only for markets that " +
+        "never settle.",
+      escrowBalanceMicro:
+        opts.refundEscrowBalanceMicro !== undefined &&
+        opts.refundEscrowBalanceMicro !== null
+          ? opts.refundEscrowBalanceMicro.toString()
+          : null,
+      escrowKnown:
+        opts.refundEscrowBalanceMicro !== undefined &&
+        opts.refundEscrowBalanceMicro !== null,
     },
     settlement: {
       signature,

@@ -9,10 +9,11 @@
 
 use anchor_lang::prelude::*;
 use anchor_lang::solana_program::program::invoke_signed;
-use anchor_spl::token::Mint;
+use anchor_spl::token::{self, Mint, TokenAccount};
 
 use crate::errors::SettlementError;
 use crate::pm_amm::*;
+use crate::pyth::checked_add_i64;
 use crate::state::*;
 
 #[derive(Accounts)]
@@ -73,14 +74,42 @@ pub struct CreateOracleMarket<'info> {
         seeds = [ORACLE_CONFIG_SEED, market.key().as_ref()],
         bump,
     )]
-    pub oracle_config: Account<'info, OracleMarketConfig>,
+    pub oracle_config: Box<Account<'info, OracleMarketConfig>>,
 
     /// Pause switch; must be initialized once via `initialize_pause`.
     pub pause_config: Account<'info, SettlementPause>,
 
+    /// Global policy (§2.1 verification, §4.3 allowlist + approved mint);
+    /// must be initialized once via `initialize_global_config`.
+    pub global_config: Box<Account<'info, SettlementConfig>>,
+
+    /// CHECK: refund-escrow PDA (seeds `["refund_escrow", market_pda]`).
+    /// Zero-data system account that owns the escrow ATA; it holds no
+    /// data and signs escrow payouts via `invoke_signed` in `claim_refund`.
+    #[account(
+        mut,
+        seeds = [REFUND_ESCROW_SEED, market.key().as_ref()],
+        bump,
+    )]
+    pub refund_escrow: UncheckedAccount<'info>,
+
+    /// The refund escrow ATA (§4.2), created here and owned by the refund
+    /// PDA. Funded below with `refund_escrow_amount` from the creator.
+    #[account(
+        init,
+        payer = creator,
+        associated_token::mint = collateral_mint,
+        associated_token::authority = refund_escrow,
+    )]
+    pub refund_escrow_ata: Box<Account<'info, TokenAccount>>,
+
+    /// The creator's collateral ATA — the source of the escrow funding.
+    #[account(mut)]
+    pub creator_funding_ata: Box<Account<'info, TokenAccount>>,
+
     /// Any SPL mint is accepted as collateral (pm-AMM supports any mint);
     /// production use passes the mock USDC mint (`MUSDC_MINT`).
-    pub collateral_mint: Account<'info, Mint>,
+    pub collateral_mint: Box<Account<'info, Mint>>,
 
     /// CHECK: must be the deployed pm-AMM program; verified in the handler.
     pub pm_amm_program: UncheckedAccount<'info>,
@@ -90,6 +119,7 @@ pub struct CreateOracleMarket<'info> {
 
     pub system_program: Program<'info, System>,
     pub token_program: Program<'info, anchor_spl::token::Token>,
+    pub associated_token_program: Program<'info, anchor_spl::associated_token::AssociatedToken>,
     pub rent: Sysvar<'info, Rent>,
 }
 
@@ -110,6 +140,7 @@ pub fn create_oracle_market(
     max_staleness_secs: u64,
     max_conf_bps: u16,
     settle_timeout_secs: u64,
+    refund_escrow_amount: u64,
 ) -> Result<()> {
     // 0. Pause gate.
     require!(
@@ -135,22 +166,59 @@ pub fn create_oracle_market(
         SettlementError::InvalidConfig
     );
     require!(
-        end_ts > now + MIN_DURATION_SECS,
+        end_ts > checked_add_i64(now, MIN_DURATION_SECS)?,
         SettlementError::InvalidConfig
     );
     require!(
         (1..=10_000).contains(&max_conf_bps),
         SettlementError::InvalidConfig
     );
-    require!(observation_window_secs > 0, SettlementError::InvalidConfig);
-    require!(max_staleness_secs > 0, SettlementError::InvalidConfig);
-    require!(
-        (1..=MAX_SETTLE_TIMEOUT_SECS).contains(&settle_timeout_secs),
-        SettlementError::InvalidConfig
-    );
+    // §5.2 explicit maximums for all timing parameters.
+    validate_timing_bounds(
+        observation_window_secs,
+        max_staleness_secs,
+        settle_timeout_secs,
+    )?;
     require!(
         initial_price_bps == 0 || (100..=9900).contains(&initial_price_bps),
         SettlementError::InvalidConfig
+    );
+
+    // 1b. §4.3 allowlist: the feed must be allowlisted AND the displayed
+    // asset symbol must be the canonical symbol for that feed — a market
+    // can never display SOL for a BTC feed (or vice versa).
+    let canonical_symbol = ctx
+        .accounts
+        .global_config
+        .asset_symbol_for(&pyth_feed_id)
+        .ok_or(SettlementError::FeedNotAllowlisted)?;
+    let mut symbol_bytes = [0u8; 16];
+    symbol_bytes[..asset_symbol.as_bytes().len()].copy_from_slice(asset_symbol.as_bytes());
+    require!(
+        symbol_bytes == canonical_symbol,
+        SettlementError::InvalidConfig
+    );
+    // §4.3 approved collateral mint + decimal rule (mUSDC is 6dp; the
+    // app-layer binding in oracle.ts must match this allowlist).
+    require_keys_eq!(
+        ctx.accounts.collateral_mint.key(),
+        ctx.accounts.global_config.approved_collateral_mint,
+        SettlementError::CollateralNotApproved
+    );
+    require!(
+        ctx.accounts.collateral_mint.decimals == 6,
+        SettlementError::CollateralNotApproved
+    );
+    // Escrow funding source must be the creator's ATA for the collateral.
+    require_keys_eq!(
+        ctx.accounts.creator_funding_ata.owner,
+        ctx.accounts.creator.key(),
+        SettlementError::InvalidMarketAccount
+    );
+    require_keys_eq!(
+        ctx.accounts.creator_funding_ata.mint,
+        ctx.accounts.collateral_mint.key(),
+        SettlementError::InvalidMarketAccount
     );
 
     // 2. Program addresses.
@@ -257,6 +325,25 @@ pub fn create_oracle_market(
         ],
         &[authority_seeds],
     )?;
+
+    // 5b. §4.2 fund the refund escrow from the creator's collateral ATA.
+    //     `refund_escrow_amount == 0` funds nothing — that market has no
+    //     refund escrow and no refund can ever be paid on it. The transfer
+    //     runs before the config write, so a funding failure aborts the
+    //     whole creation (no half-funded market).
+    if refund_escrow_amount > 0 {
+        token::transfer(
+            CpiContext::new(
+                anchor_spl::token::ID,
+                token::Transfer {
+                    from: ctx.accounts.creator_funding_ata.to_account_info(),
+                    to: ctx.accounts.refund_escrow_ata.to_account_info(),
+                    authority: ctx.accounts.creator.to_account_info(),
+                },
+            ),
+            refund_escrow_amount,
+        )?;
+    }
 
     // 6. Write the immutable config. The oracle program is the Pyth
     //    receiver, fixed by the program — a creator cannot point a market

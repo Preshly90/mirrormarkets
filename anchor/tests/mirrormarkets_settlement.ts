@@ -21,6 +21,8 @@
 
 import * as anchor from "@anchor-lang/core";
 import { Program } from "@anchor-lang/core";
+import * as fs from "fs";
+import * as path from "path";
 import {
   Keypair,
   LAMPORTS_PER_SOL,
@@ -31,12 +33,14 @@ import {
   TransactionInstruction,
 } from "@solana/web3.js";
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   createMint,
   getAssociatedTokenAddressSync,
   getOrCreateAssociatedTokenAccount,
   mintTo,
   TOKEN_PROGRAM_ID,
 } from "@solana/spl-token";
+import bs58 from "bs58";
 import { assert } from "chai";
 import { MirrormarketsSettlement } from "../target/types/mirrormarkets_settlement";
 
@@ -87,15 +91,36 @@ describe("mirrormarkets_settlement", function () {
   const traderB = Keypair.generate();
   const settler = Keypair.generate();
   const attacker = Keypair.generate();
+  const adjudicator = Keypair.generate();
+
+  // §2.3: initialize_pause is restricted to the predetermined authority
+  // (the builder wallet). The test loads it from the repo's .env.local
+  // (BUILDER_WALLET_SECRET, the same source scripts/init-pause.ts uses)
+  // — without it the pause/global-config setup cannot run.
+  const builderEnvPath = path.join(__dirname, "..", "..", ".env.local");
+  const builderEnv = fs.readFileSync(builderEnvPath, "utf8");
+  const builderSecret = builderEnv
+    .match(/^BUILDER_WALLET_SECRET=(.+)$/m)?.[1]
+    ?.trim();
+  if (!builderSecret) {
+    throw new Error(
+      "BUILDER_WALLET_SECRET missing from ../../.env.local — needed for initialize_pause / initialize_global_config",
+    );
+  }
+  const builder = Keypair.fromSecretKey(bs58.decode(builderSecret));
 
   let mockMint: PublicKey;
   let pauseConfig: PublicKey;
+  let globalConfig: PublicKey;
   // Market end_ts == fabricated accounts' publish_time.
   const endTs: number = priceManifest.publish_time;
 
   // Market ids.
   const M1 = 1001, M2 = 1002, M3A = 1003, M3B = 1004, M4 = 1005,
     M6 = 1006, M7 = 1007, M10 = 1008, M9 = 1009;
+  // Phase 2 markets.
+  const M11 = 1011, M12 = 1012, M13 = 1013, M14 = 1014, M15 = 1015,
+    M16 = 1016, M17 = 1017, M18 = 1018, M19 = 1019;
 
   const marketPda = (id: number) => pmAmmSdk.deriveMarketPda(PM_AMM_ID, id);
   const authorityPda = (id: number) =>
@@ -106,6 +131,21 @@ describe("mirrormarkets_settlement", function () {
   const configPda = (market: PublicKey) =>
     PublicKey.findProgramAddressSync(
       [Buffer.from("oracle_config"), market.toBuffer()],
+      program.programId
+    )[0];
+  const disputePda = (market: PublicKey) =>
+    PublicKey.findProgramAddressSync(
+      [Buffer.from("dispute"), market.toBuffer()],
+      program.programId
+    )[0];
+  const refundEscrowPda = (market: PublicKey) =>
+    PublicKey.findProgramAddressSync(
+      [Buffer.from("refund_escrow"), market.toBuffer()],
+      program.programId
+    )[0];
+  const refundClaimPda = (market: PublicKey, claimant: PublicKey) =>
+    PublicKey.findProgramAddressSync(
+      [Buffer.from("refund_claim"), market.toBuffer(), claimant.toBuffer()],
       program.programId
     )[0];
 
@@ -121,6 +161,12 @@ describe("mirrormarkets_settlement", function () {
   const pxWrongOwner = px("pxWrongOwner");
   const pxFallbackLate = px("pxFallbackLate");
   const pxStaleFresh = px("pxStaleFresh");
+  // Phase 2 fabricated accounts (see scripts/gen_price_accounts.py).
+  const pxPartial5 = px("pxPartial5");
+  const pxPartial1 = px("pxPartial1");
+  const pxWindowEdge = px("pxWindowEdge");
+  const pxWindowLate = px("pxWindowLate");
+  const pxBoundaryLate = px("pxBoundaryLate");
 
   const settlementEvents: any[] = [];
   let eventListener: number | undefined;
@@ -206,6 +252,7 @@ describe("mirrormarkets_settlement", function () {
     maxStaleness: number;
     maxConfBps: number;
     timeoutSecs: number;
+    refundEscrowAmount?: number;
   }) {
     const market = marketPda(opts.marketId);
     const authority = authorityPda(opts.marketId);
@@ -215,6 +262,7 @@ describe("mirrormarkets_settlement", function () {
     const vault = pmAmmSdk.deriveMarketVault(PM_AMM_ID, market);
     const yesMetadata = pmAmmSdk.deriveMetadataPda(yesMint);
     const noMetadata = pmAmmSdk.deriveMetadataPda(noMint);
+    const refundEscrow = refundEscrowPda(market);
     await program.methods
       .createOracleMarket(
         new anchor.BN(opts.marketId),
@@ -230,7 +278,8 @@ describe("mirrormarkets_settlement", function () {
         new anchor.BN(opts.windowSecs),
         new anchor.BN(opts.maxStaleness),
         opts.maxConfBps,
-        new anchor.BN(opts.timeoutSecs)
+        new anchor.BN(opts.timeoutSecs),
+        new anchor.BN(opts.refundEscrowAmount ?? 0)
       )
       .accountsPartial({
         creator: creator.publicKey,
@@ -243,11 +292,16 @@ describe("mirrormarkets_settlement", function () {
         noMetadata,
         oracleConfig: config,
         pauseConfig,
+        globalConfig,
+        refundEscrow,
+        refundEscrowAta: getAssociatedTokenAddressSync(mockMint, refundEscrow, true),
+        creatorFundingAta: getAssociatedTokenAddressSync(mockMint, creator.publicKey),
         collateralMint: mockMint,
         pmAmmProgram: PM_AMM_ID,
         tokenMetadataProgram: METAPLEX_ID,
         systemProgram: SystemProgram.programId,
         tokenProgram: TOKEN_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
         rent: SYSVAR_RENT_PUBKEY,
       })
       .signers([creator])
@@ -266,6 +320,8 @@ describe("mirrormarkets_settlement", function () {
         marketAuthority: authorityPda(marketId),
         priceUpdate,
         pauseConfig,
+        globalConfig,
+        dispute: disputePda(market),
         pmAmmProgram: PM_AMM_ID,
       })
       .signers([settler])
@@ -283,6 +339,8 @@ describe("mirrormarkets_settlement", function () {
         marketAuthority: authorityPda(marketId),
         priceUpdate,
         pauseConfig,
+        globalConfig,
+        dispute: disputePda(market),
         pmAmmProgram: PM_AMM_ID,
       })
       .signers([settler])
@@ -314,14 +372,105 @@ describe("mirrormarkets_settlement", function () {
     return await (pmProgram.account as any).market.fetch(marketPda(marketId));
   }
 
+  async function fetchDispute(marketId: number) {
+    return await (program.account as any).marketDispute.fetch(
+      disputePda(marketPda(marketId))
+    );
+  }
+
+  /** Challenge a market (challenger posts the 5 mUSDC bond). */
+  async function challenge(marketId: number, challengerKp: Keypair) {
+    const market = marketPda(marketId);
+    const dispute = disputePda(market);
+    return await program.methods
+      .challengeDispute(
+        Array.from(new Uint8Array(32).fill(7)),
+        "ipfs://test-evidence"
+      )
+      .accountsPartial({
+        challenger: challengerKp.publicKey,
+        config: configPda(market),
+        market,
+        globalConfig,
+        dispute,
+        bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
+        challengerAta: getAssociatedTokenAddressSync(mockMint, challengerKp.publicKey),
+        collateralMint: mockMint,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([challengerKp])
+      .rpc();
+  }
+
+  /** Adjudicate a dispute (adjudicator key only). */
+  async function resolveDispute(
+    marketId: number,
+    upheld: boolean,
+    challengerKp: Keypair = traderA,
+  ) {
+    const market = marketPda(marketId);
+    const dispute = disputePda(market);
+    return await program.methods
+      .resolveDispute(upheld)
+      .accountsPartial({
+        adjudicator: adjudicator.publicKey,
+        dispute,
+        config: configPda(market),
+        globalConfig,
+        bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
+        challengerAta: getAssociatedTokenAddressSync(mockMint, challengerKp.publicKey),
+        creatorAta: getAssociatedTokenAddressSync(mockMint, creator.publicKey),
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([adjudicator])
+      .rpc();
+  }
+
+  /** Claim a refund for a wallet on a market. */
+  async function claimRefund(marketId: number, claimantKp: Keypair) {
+    const market = marketPda(marketId);
+    const yesMint = pmAmmSdk.deriveYesMint(PM_AMM_ID, market);
+    const noMint = pmAmmSdk.deriveNoMint(PM_AMM_ID, market);
+    const refundEscrow = refundEscrowPda(market);
+    return await program.methods
+      .claimRefund()
+      .accountsPartial({
+        claimant: claimantKp.publicKey,
+        config: configPda(market),
+        market,
+        dispute: disputePda(market),
+        refundEscrow,
+        escrowAta: getAssociatedTokenAddressSync(mockMint, refundEscrow, true),
+        claimantAta: getAssociatedTokenAddressSync(mockMint, claimantKp.publicKey),
+        yesMint,
+        noMint,
+        claimantYesAta: getAssociatedTokenAddressSync(yesMint, claimantKp.publicKey),
+        claimantNoAta: getAssociatedTokenAddressSync(noMint, claimantKp.publicKey),
+        refundClaim: refundClaimPda(market, claimantKp.publicKey),
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([claimantKp])
+      .rpc();
+  }
+
+  async function tokenSupply(mint: PublicKey): Promise<number> {
+    const s = await connection.getTokenSupply(mint, "confirmed");
+    return Number(s.value.amount);
+  }
+
   before(async function () {
     this.timeout(900_000);
 
     // Fund the provider wallet, then the test users.
     await airdropSol(payer.publicKey, 30);
-    for (const kp of [creator, traderA, traderB, settler, attacker]) {
+    for (const kp of [creator, traderA, traderB, settler, attacker, adjudicator]) {
       await fund(kp, 5);
     }
+    // The builder (predetermined pause authority) needs localnet SOL too.
+    await airdropSol(builder.publicKey, 5);
 
     // Mock USDC mint (6 decimals) + balances.
     mockMint = await createMint(
@@ -346,18 +495,50 @@ describe("mirrormarkets_settlement", function () {
     const bUsdc = await mintToUser(traderB, 100_000_000);
     void creatorUsdc; void aUsdc; void bUsdc;
 
-    // Pause switch (provider wallet is the pause authority).
+    // Pause switch (§2.3 — only the predetermined builder authority may
+    // initialize it) + global policy config (devnet-partial: Full not
+    // required, min 5 guardian signatures; 1-day fallback age; 120 s
+    // challenge window so the dispute-timeout test can expire inside the
+    // suite's expiry wait).
     pauseConfig = PublicKey.findProgramAddressSync(
       [Buffer.from("settlement_pause")],
+      program.programId
+    )[0];
+    globalConfig = PublicKey.findProgramAddressSync(
+      [Buffer.from("settlement_config")],
       program.programId
     )[0];
     await program.methods
       .initializePause()
       .accountsPartial({
-        payer: payer.publicKey,
+        payer: builder.publicKey,
         pauseConfig,
         systemProgram: SystemProgram.programId,
       })
+      .signers([builder])
+      .rpc();
+    await program.methods
+      .initializeGlobalConfig(
+        false, // requireFull (devnet-partial)
+        5, // minPartialSignatures
+        new anchor.BN(86400), // maxFallbackAgeSecs (1 day)
+        mockMint, // approvedCollateralMint
+        adjudicator.publicKey,
+        new anchor.BN(120), // challengeWindowSecs
+        new anchor.BN(5_000_000), // disputeBondAmount (5 mUSDC)
+        [
+          { feedId: feedIdBytes(SOL_FEED), assetSymbol: "SOL" },
+          { feedId: feedIdBytes(BTC_FEED), assetSymbol: "BTC" },
+          { feedId: feedIdBytes("ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace"), assetSymbol: "ETH" },
+        ]
+      )
+      .accountsPartial({
+        payer: builder.publicKey,
+        globalConfig,
+        pauseConfig,
+        systemProgram: SystemProgram.programId,
+      })
+      .signers([builder])
       .rpc();
 
     // Subscribe to settlement events.
@@ -402,6 +583,32 @@ describe("mirrormarkets_settlement", function () {
       policy: { atSettlement: {} },
     });
 
+    // ---- Phase 2 markets (same expiry; no extra wall-clock wait). ----
+    // M11: Partial(5) verification -> settles (devnet policy).
+    await createOracleMarket({ ...base, marketId: M11, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M12: Partial(1) rejected, then settles cleanly on a Full update.
+    await createOracleMarket({ ...base, marketId: M12, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M13: window/boundary rejections, then settles on the boundary update.
+    await createOracleMarket({ ...base, marketId: M13, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M14: window-edge observation (publish == end_ts + window) -> settles.
+    await createOracleMarket({ ...base, marketId: M14, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M15: dispute challenged post-expiry, adjudicator rejects -> settles.
+    await createOracleMarket({ ...base, marketId: M15, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M16: dispute challenged NOW (pre-expiry); the 120 s challenge
+    // window expires during the expiry wait below -> expire_dispute.
+    await createOracleMarket({ ...base, marketId: M16, operator: { above: {} }, targetPrice: 70_000_000 });
+    // M17: refund market, escrow 10 mUSDC, timeout 30 s (one-sided A +
+    // paired B claim after the timeout).
+    await createOracleMarket({ ...base, marketId: M17, operator: { above: {} }, targetPrice: 70_000_000, timeoutSecs: 30, refundEscrowAmount: 10_000_000 });
+    // M18: refund market, escrow only 0.01 mUSDC (insufficient — payout caps).
+    await createOracleMarket({ ...base, marketId: M18, operator: { above: {} }, targetPrice: 70_000_000, timeoutSecs: 30, refundEscrowAmount: 10_000 });
+    // M19: refund market, escrow 10 mUSDC, long timeout — refund opens
+    // via an UPHELD dispute, not via the timeout.
+    await createOracleMarket({ ...base, marketId: M19, operator: { above: {} }, targetPrice: 70_000_000, refundEscrowAmount: 10_000_000 });
+
+    // M16: challenge now so its window expires during the wait.
+    await challenge(M16, traderA);
+
     // ---- Positions (before expiry). ----
     // M1: creator deposits 100 mUSDC liquidity; A buys YES, B buys NO.
     const creatorProv = providerFor(creator);
@@ -414,7 +621,7 @@ describe("mirrormarkets_settlement", function () {
     await getOrCreateAssociatedTokenAccount(
       connection, payer, mockMint, PROTOCOL_DAO, true
     );
-    for (const authority of [m1Authority, authorityPda(M7)]) {
+    for (const authority of [m1Authority, authorityPda(M7), authorityPda(M17), authorityPda(M18), authorityPda(M19)]) {
       await getOrCreateAssociatedTokenAccount(
         connection, payer, mockMint, authority, true
       );
@@ -447,6 +654,48 @@ describe("mirrormarkets_settlement", function () {
       });
       await sendIxs(aProv, [ix], [traderA]);
     }
+
+    // ---- Phase 2 refund-market positions (before expiry). ----
+    // M17: A one-sided YES; B paired YES+NO.
+    const m17 = marketPda(M17);
+    const dep17 = await pmAmmSdk.buildDepositLiquidity(pmCtx(creatorProv), {
+      signer: creator.publicKey, market: m17, amount: 10_000_000,
+    });
+    await sendIxs(creatorProv, [dep17], [creator]);
+    const swap17A = await pmAmmSdk.buildSwap(pmCtx(aProv), {
+      signer: traderA.publicKey, market: m17,
+      direction: "usdcToYes", amountIn: 2_000_000, minOutput: 1,
+    });
+    await sendIxs(aProv, [swap17A], [traderA]);
+    for (const dir of ["usdcToYes", "usdcToNo"] as const) {
+      const ix = await pmAmmSdk.buildSwap(pmCtx(bProv), {
+        signer: traderB.publicKey, market: m17,
+        direction: dir, amountIn: 1_000_000, minOutput: 1,
+      });
+      await sendIxs(bProv, [ix], [traderB]);
+    }
+    // M18: B one-sided YES (escrow too small to cover the share).
+    const m18 = marketPda(M18);
+    const dep18 = await pmAmmSdk.buildDepositLiquidity(pmCtx(creatorProv), {
+      signer: creator.publicKey, market: m18, amount: 10_000_000,
+    });
+    await sendIxs(creatorProv, [dep18], [creator]);
+    const swap18B = await pmAmmSdk.buildSwap(pmCtx(bProv), {
+      signer: traderB.publicKey, market: m18,
+      direction: "usdcToYes", amountIn: 2_000_000, minOutput: 1,
+    });
+    await sendIxs(bProv, [swap18B], [traderB]);
+    // M19: A one-sided YES (refunded via an upheld dispute, pre-timeout).
+    const m19 = marketPda(M19);
+    const dep19 = await pmAmmSdk.buildDepositLiquidity(pmCtx(creatorProv), {
+      signer: creator.publicKey, market: m19, amount: 10_000_000,
+    });
+    await sendIxs(creatorProv, [dep19], [creator]);
+    const swap19A = await pmAmmSdk.buildSwap(pmCtx(aProv), {
+      signer: traderA.publicKey, market: m19,
+      direction: "usdcToYes", amountIn: 2_000_000, minOutput: 1,
+    });
+    await sendIxs(aProv, [swap19A], [traderA]);
 
     // Record pre-settle balances (case 14).
     const m1Yes = pmAmmSdk.deriveYesMint(PM_AMM_ID, m1);
@@ -660,65 +909,52 @@ describe("mirrormarkets_settlement", function () {
     // is no update instruction at all.
     const ixNames = (program.idl.instructions as any[]).map((i: any) => i.name).sort();
     assert.deepEqual(ixNames, [
+      "addAllowedFeed",
+      "challengeDispute",
       "claimCreatorFees",
+      "claimRefund",
       "createOracleMarket",
+      "expireDispute",
+      "initializeGlobalConfig",
       "initializePause",
+      "removeAllowedFeed",
+      "resolveDispute",
+      "rotatePauseAuthority",
       "setPaused",
       "settle",
       "settleTimeoutFallback",
+      "updateGlobalConfig",
     ]);
   });
 
   it("pause: blocks create/settle but not creator-fee claims", async () => {
-    // Pause (as the pause authority = provider wallet).
+    // Pause (as the pause authority = builder wallet).
     await program.methods
       .setPaused(true)
-      .accountsPartial({ pauseAuthority: payer.publicKey, pauseConfig })
+      .accountsPartial({ pauseAuthority: builder.publicKey, pauseConfig })
+      .signers([builder])
       .rpc();
     const paused = await (program.account as any).settlementPause.fetch(pauseConfig);
     assert.isTrue(paused.paused);
 
     // Create blocked while paused.
-    const blockedId = 2001;
-    const m = marketPda(blockedId);
     await expectFail(
-      program.methods
-        .createOracleMarket(
-          new anchor.BN(blockedId),
-          new anchor.BN(Math.floor(Date.now() / 1000) + 3600),
-          "blocked",
-          0,
-          feedIdBytes(SOL_FEED),
-          "SOL/USD",
-          { above: {} },
-          new anchor.BN(70_000_000),
-          -6,
-          { atExpiry: {} },
-          new anchor.BN(3600),
-          new anchor.BN(300),
-          200,
-          new anchor.BN(604800)
-        )
-        .accountsPartial({
-          creator: creator.publicKey,
-          marketAuthority: authorityPda(blockedId),
-          market: m,
-          yesMint: pmAmmSdk.deriveYesMint(PM_AMM_ID, m),
-          noMint: pmAmmSdk.deriveNoMint(PM_AMM_ID, m),
-          vault: pmAmmSdk.deriveMarketVault(PM_AMM_ID, m),
-          yesMetadata: pmAmmSdk.deriveMetadataPda(pmAmmSdk.deriveYesMint(PM_AMM_ID, m)),
-          noMetadata: pmAmmSdk.deriveMetadataPda(pmAmmSdk.deriveNoMint(PM_AMM_ID, m)),
-          oracleConfig: configPda(m),
-          pauseConfig,
-          collateralMint: mockMint,
-          pmAmmProgram: PM_AMM_ID,
-          tokenMetadataProgram: METAPLEX_ID,
-          systemProgram: SystemProgram.programId,
-          tokenProgram: TOKEN_PROGRAM_ID,
-          rent: SYSVAR_RENT_PUBKEY,
-        })
-        .signers([creator])
-        .rpc(),
+      createOracleMarket({
+        marketId: 2001,
+        endTs: Math.floor(Date.now() / 1000) + 3600,
+        name: "blocked",
+        initialPriceBps: 0,
+        feedHex: SOL_FEED,
+        assetSymbol: "SOL/USD",
+        operator: { above: {} },
+        targetPrice: 70_000_000,
+        targetExpo: -6,
+        policy: { atExpiry: {} },
+        windowSecs: 3600,
+        maxStaleness: 300,
+        maxConfBps: 200,
+        timeoutSecs: 604800,
+      }),
       "Paused"
     );
 
@@ -748,10 +984,61 @@ describe("mirrormarkets_settlement", function () {
     // Unpause for the remaining tests.
     await program.methods
       .setPaused(false)
-      .accountsPartial({ pauseAuthority: payer.publicKey, pauseConfig })
+      .accountsPartial({ pauseAuthority: builder.publicKey, pauseConfig })
+      .signers([builder])
       .rpc();
     const unpaused = await (program.account as any).settlementPause.fetch(pauseConfig);
     assert.isFalse(unpaused.paused);
+  });
+
+  it("pause authority: rotation works and the old authority loses access", async () => {
+    // Unauthorized rotation attempt (attacker is not the authority).
+    await expectFail(
+      program.methods
+        .rotatePauseAuthority(attacker.publicKey)
+        .accountsPartial({ pauseAuthority: attacker.publicKey, pauseConfig })
+        .signers([attacker])
+        .rpc(),
+      "Unauthorized"
+    );
+    // Rotate builder -> attacker (builder signs).
+    await program.methods
+      .rotatePauseAuthority(attacker.publicKey)
+      .accountsPartial({ pauseAuthority: builder.publicKey, pauseConfig })
+      .signers([builder])
+      .rpc();
+    let pause = await (program.account as any).settlementPause.fetch(pauseConfig);
+    assert.equal(pause.pauseAuthority.toBase58(), attacker.publicKey.toBase58());
+    // The old authority can no longer pause.
+    await expectFail(
+      program.methods
+        .setPaused(true)
+        .accountsPartial({ pauseAuthority: builder.publicKey, pauseConfig })
+        .signers([builder])
+        .rpc(),
+      "Unauthorized"
+    );
+    // The new authority can pause and unpause.
+    await program.methods
+      .setPaused(true)
+      .accountsPartial({ pauseAuthority: attacker.publicKey, pauseConfig })
+      .signers([attacker])
+      .rpc();
+    pause = await (program.account as any).settlementPause.fetch(pauseConfig);
+    assert.isTrue(pause.paused);
+    await program.methods
+      .setPaused(false)
+      .accountsPartial({ pauseAuthority: attacker.publicKey, pauseConfig })
+      .signers([attacker])
+      .rpc();
+    // Rotate back so later tests (and the deploy setup) use the builder.
+    await program.methods
+      .rotatePauseAuthority(builder.publicKey)
+      .accountsPartial({ pauseAuthority: attacker.publicKey, pauseConfig })
+      .signers([attacker])
+      .rpc();
+    pause = await (program.account as any).settlementPause.fetch(pauseConfig);
+    assert.equal(pause.pauseAuthority.toBase58(), builder.publicKey.toBase58());
   });
 
   it("case 12: timeout fallback settles with fallback=true; no-price case stays Pending", async () => {
@@ -784,6 +1071,276 @@ describe("mirrormarkets_settlement", function () {
     await sendIxs(aProv, [ix], [traderA]);
     const after = await tokenBalance(aUsdcAta);
     assert.equal(after - before, 1_000_000, "1 YES + 1 NO redeemed for 1 mUSDC");
+  });
+
+  it("phase 2 §2.1: Full accepted, Partial(5) accepted on devnet, Partial(1) rejected", async () => {
+    await settle(M11, pxPartial5);
+    const cfg11 = await fetchConfig(M11);
+    assert.isDefined((cfg11.status as any).settled);
+    assert.isDefined((cfg11.finalOutcome as any).yes, "Partial(5) settles under devnet policy");
+    // Partial(1) is below the devnet minimum — rejected, market stays Pending.
+    await expectFail(settle(M12, pxPartial1), "InsufficientVerificationLevel");
+    const cfg12 = await fetchConfig(M12);
+    assert.isDefined((cfg12.status as any).pending);
+    // The rejection recorded nothing: the same market settles on a Full update.
+    await settle(M12, pxSol);
+    const cfg12b = await fetchConfig(M12);
+    assert.isDefined((cfg12b.status as any).settled);
+  });
+
+  it("phase 2 §2.2: window-edge accepted, late and non-boundary updates rejected", async () => {
+    // Exactly at the window end, with a pre-expiry predecessor: accepted.
+    await settle(M14, pxWindowEdge);
+    const cfg14 = await fetchConfig(M14);
+    assert.isDefined((cfg14.status as any).settled);
+    assert.equal(cfg14.finalPublishTime.toNumber(), endTs + 3600);
+    // One second past the window: rejected.
+    await expectFail(settle(M13, pxWindowLate), "ObservationOutsideWindow");
+    // Inside the window but not the first post-expiry observation: rejected.
+    await expectFail(settle(M13, pxBoundaryLate), "NotBoundaryObservation");
+    const cfg13 = await fetchConfig(M13);
+    assert.isDefined((cfg13.status as any).pending);
+    // The boundary update itself settles the market.
+    await settle(M13, pxSol);
+    assert.isDefined(((await fetchConfig(M13)).status as any).settled);
+  });
+
+  it("phase 2 §4.3/§5.2: extreme configs, wrong symbol, wrong mint and decimals rejected", async () => {
+    const futureEnd = Math.floor(Date.now() / 1000) + 3600;
+    const baseOpts = {
+      endTs: futureEnd, name: "rejection market", initialPriceBps: 0,
+      feedHex: SOL_FEED, assetSymbol: "SOL", operator: { above: {} },
+      targetPrice: 70_000_000, targetExpo: -6, policy: { atExpiry: {} },
+      windowSecs: 3600, maxStaleness: 300, maxConfBps: 200,
+      timeoutSecs: 604800, marketId: 3001,
+    };
+    // Observation window above the 7-day maximum.
+    await expectFail(
+      createOracleMarket({ ...baseOpts, marketId: 3001, windowSecs: 604801 }),
+      "InvalidConfig"
+    );
+    // Max staleness above the 1-day maximum.
+    await expectFail(
+      createOracleMarket({ ...baseOpts, marketId: 3002, maxStaleness: 86401 }),
+      "InvalidConfig"
+    );
+    // Displayed symbol must be the canonical symbol for the feed.
+    await expectFail(
+      createOracleMarket({ ...baseOpts, marketId: 3003, assetSymbol: "BTC" }),
+      "InvalidConfig"
+    );
+    // Unknown feed (not on the allowlist).
+    await expectFail(
+      createOracleMarket({
+        ...baseOpts, marketId: 3004,
+        feedHex: "0000000000000000000000000000000000000000000000000000000000000001",
+      }),
+      "FeedNotAllowlisted"
+    );
+    // Wrong collateral mint (6dp but not approved) and wrong decimals (9dp).
+    const otherMint = await createMint(connection, payer, payer.publicKey, null, 6);
+    const nineDpMint = await createMint(connection, payer, payer.publicKey, null, 9);
+    for (const [mint, label] of [[otherMint, "mint"], [nineDpMint, "decimals"]] as const) {
+      await getOrCreateAssociatedTokenAccount(connection, payer, mint, creator.publicKey);
+      const m = marketPda(3005);
+      const refundEscrow = refundEscrowPda(m);
+      await expectFail(
+        program.methods
+          .createOracleMarket(
+            new anchor.BN(3005),
+            new anchor.BN(futureEnd),
+            "bad mint",
+            0,
+            feedIdBytes(SOL_FEED),
+            "SOL",
+            { above: {} },
+            new anchor.BN(70_000_000),
+            -6,
+            { atExpiry: {} },
+            new anchor.BN(3600),
+            new anchor.BN(300),
+            200,
+            new anchor.BN(604800),
+            new anchor.BN(0)
+          )
+          .accountsPartial({
+            creator: creator.publicKey,
+            marketAuthority: authorityPda(3005),
+            market: m,
+            yesMint: pmAmmSdk.deriveYesMint(PM_AMM_ID, m),
+            noMint: pmAmmSdk.deriveNoMint(PM_AMM_ID, m),
+            vault: pmAmmSdk.deriveMarketVault(PM_AMM_ID, m),
+            yesMetadata: pmAmmSdk.deriveMetadataPda(pmAmmSdk.deriveYesMint(PM_AMM_ID, m)),
+            noMetadata: pmAmmSdk.deriveMetadataPda(pmAmmSdk.deriveNoMint(PM_AMM_ID, m)),
+            oracleConfig: configPda(m),
+            pauseConfig,
+            globalConfig,
+            refundEscrow,
+            refundEscrowAta: getAssociatedTokenAddressSync(mint, refundEscrow, true),
+            creatorFundingAta: getAssociatedTokenAddressSync(mint, creator.publicKey),
+            collateralMint: mint,
+            pmAmmProgram: PM_AMM_ID,
+            tokenMetadataProgram: METAPLEX_ID,
+            systemProgram: SystemProgram.programId,
+            tokenProgram: TOKEN_PROGRAM_ID,
+            associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+            rent: SYSVAR_RENT_PUBKEY,
+          })
+          .signers([creator])
+          .rpc(),
+        "CollateralNotApproved"
+      );
+      void label;
+    }
+  });
+
+  it("phase 2 §4.1: challenge blocks settle; rejection returns bond to creator and unblocks", async () => {
+    const creatorUsdcAta = getAssociatedTokenAddressSync(mockMint, creator.publicKey);
+    const creatorBefore = await tokenBalance(creatorUsdcAta);
+    await challenge(M15, traderA);
+    const d = await fetchDispute(M15);
+    assert.isDefined((d.status as any).active, "dispute should be Active");
+    // Ordinary settlement is blocked while the dispute is Active.
+    await expectFail(settle(M15, pxSol), "DisputeActive");
+    const cfg = await fetchConfig(M15);
+    assert.isDefined((cfg.status as any).pending);
+    // Only the adjudicator may resolve; the attacker cannot.
+    const market = marketPda(M15);
+    const dispute = disputePda(market);
+    await expectFail(
+      program.methods
+        .resolveDispute(false)
+        .accountsPartial({
+          adjudicator: attacker.publicKey,
+          dispute,
+          config: configPda(market),
+          globalConfig,
+          bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
+          challengerAta: getAssociatedTokenAddressSync(mockMint, traderA.publicKey),
+          creatorAta: creatorUsdcAta,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([attacker])
+        .rpc(),
+      "Unauthorized"
+    );
+    // Adjudicator rejects: bond goes to the creator.
+    await resolveDispute(M15, false);
+    const d2 = await fetchDispute(M15);
+    assert.isDefined((d2.status as any).rejected, "dispute should be Rejected");
+    assert.equal(
+      (await tokenBalance(creatorUsdcAta)) - creatorBefore,
+      5_000_000,
+      "rejected dispute bond goes to the creator"
+    );
+    // Settlement unblocks and succeeds.
+    await settle(M15, pxSol);
+    assert.isDefined(((await fetchConfig(M15)).status as any).settled);
+  });
+
+  it("phase 2 §4.1: undecided dispute expires, bond returns, settle unblocks", async () => {
+    // M16 was challenged in before(); its 120 s window expired during the
+    // expiry wait, so anyone may expire it now.
+    const aUsdcAta = getAssociatedTokenAddressSync(mockMint, traderA.publicKey);
+    const aBefore = await tokenBalance(aUsdcAta);
+    const market = marketPda(M16);
+    const dispute = disputePda(market);
+    await program.methods
+      .expireDispute()
+      .accountsPartial({
+        caller: settler.publicKey,
+        dispute,
+        bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
+        challengerAta: aUsdcAta,
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .signers([settler])
+      .rpc();
+    const d = await fetchDispute(M16);
+    assert.isDefined((d.status as any).expired, "dispute should be Expired");
+    assert.equal(
+      (await tokenBalance(aUsdcAta)) - aBefore,
+      5_000_000,
+      "expired dispute bond returns to the challenger"
+    );
+    await settle(M16, pxSol);
+    assert.isDefined(((await fetchConfig(M16)).status as any).settled);
+  });
+
+  it("phase 2 §4.2: timeout refund — one-sided and paired pro-rata, claim-once", async () => {
+    const m17 = marketPda(M17);
+    const m17Yes = pmAmmSdk.deriveYesMint(PM_AMM_ID, m17);
+    const m17No = pmAmmSdk.deriveNoMint(PM_AMM_ID, m17);
+    const escrowAta = getAssociatedTokenAddressSync(mockMint, refundEscrowPda(m17), true);
+    const aUsdcAta = getAssociatedTokenAddressSync(mockMint, traderA.publicKey);
+    const bUsdcAta = getAssociatedTokenAddressSync(mockMint, traderB.publicKey);
+
+    // Trader A (one-sided YES): expected share from live supplies.
+    const escrowBefore = await tokenBalance(escrowAta);
+    assert.equal(escrowBefore, 10_000_000, "escrow funded at creation");
+    const aYes = await tokenBalance(getAssociatedTokenAddressSync(m17Yes, traderA.publicKey));
+    assert.isAbove(aYes, 0, "A should hold YES on M17");
+    const totalBefore =
+      (await tokenSupply(m17Yes)) + (await tokenSupply(m17No));
+    const expectedA = Math.floor((aYes * escrowBefore) / totalBefore);
+    assert.isAbove(expectedA, 0, "A's share should be positive");
+    const aUsdcBefore = await tokenBalance(aUsdcAta);
+    await claimRefund(M17, traderA);
+    assert.equal((await tokenBalance(aUsdcAta)) - aUsdcBefore, expectedA, "A paid pro-rata share");
+    assert.equal(await tokenBalance(getAssociatedTokenAddressSync(m17Yes, traderA.publicKey)), 0, "A's YES burned");
+    assert.equal(await tokenBalance(escrowAta), escrowBefore - expectedA, "escrow reduced by A's payout");
+    // Claim-once: a second claim by the same wallet fails.
+    await expectFail(claimRefund(M17, traderA), "already in use");
+
+    // Trader B (paired YES+NO): share recomputed from post-burn supplies.
+    const bYes = await tokenBalance(getAssociatedTokenAddressSync(m17Yes, traderB.publicKey));
+    const bNo = await tokenBalance(getAssociatedTokenAddressSync(m17No, traderB.publicKey));
+    const bTokens = bYes + bNo;
+    assert.isAbove(bTokens, 0, "B should hold YES+NO on M17");
+    const escrowMid = await tokenBalance(escrowAta);
+    const totalMid = (await tokenSupply(m17Yes)) + (await tokenSupply(m17No));
+    const expectedB = Math.floor((bTokens * escrowMid) / totalMid);
+    assert.isAbove(expectedB, 0, "B's share should be positive");
+    const bUsdcBefore = await tokenBalance(bUsdcAta);
+    await claimRefund(M17, traderB);
+    assert.equal((await tokenBalance(bUsdcAta)) - bUsdcBefore, expectedB, "B paid pro-rata share");
+    assert.equal(await tokenBalance(getAssociatedTokenAddressSync(m17Yes, traderB.publicKey)), 0, "B's YES burned");
+    assert.equal(await tokenBalance(getAssociatedTokenAddressSync(m17No, traderB.publicKey)), 0, "B's NO burned");
+  });
+
+  it("phase 2 §4.2: insufficient escrow caps the payout at what remains", async () => {
+    const m18 = marketPda(M18);
+    const escrowAta = getAssociatedTokenAddressSync(mockMint, refundEscrowPda(m18), true);
+    assert.equal(await tokenBalance(escrowAta), 10_000, "M18 escrow is only 0.01 mUSDC");
+    const bUsdcAta = getAssociatedTokenAddressSync(mockMint, traderB.publicKey);
+    const bBefore = await tokenBalance(bUsdcAta);
+    await claimRefund(M18, traderB);
+    // B's computed share exceeds the 10,000 escrow, so the payout is the
+    // whole remaining escrow (a partial claim).
+    assert.equal((await tokenBalance(bUsdcAta)) - bBefore, 10_000, "payout capped at escrow balance");
+    assert.equal(await tokenBalance(escrowAta), 0, "escrow drained");
+  });
+
+  it("phase 2 §4.1/§4.2: upheld dispute opens the refund before the timeout and blocks settle", async () => {
+    const bUsdcAta = getAssociatedTokenAddressSync(mockMint, traderB.publicKey);
+    const bBefore = await tokenBalance(bUsdcAta);
+    await challenge(M19, traderB);
+    // Upheld: bond returns to the challenger (traderB).
+    await resolveDispute(M19, true, traderB);
+    const d = await fetchDispute(M19);
+    assert.isDefined((d.status as any).upheld, "dispute should be Upheld");
+    assert.equal((await tokenBalance(bUsdcAta)) - bBefore, 0, "upheld bond returns to challenger (net zero)");
+    // Settlement stays blocked after an upheld dispute.
+    await expectFail(settle(M19, pxSol), "DisputeActive");
+    // ...but the refund path is open even though the timeout (7 days) has
+    // not passed: A (one-sided YES) claims and is paid.
+    const m19 = marketPda(M19);
+    const m19Yes = pmAmmSdk.deriveYesMint(PM_AMM_ID, m19);
+    const aUsdcAta = getAssociatedTokenAddressSync(mockMint, traderA.publicKey);
+    const aBefore = await tokenBalance(aUsdcAta);
+    await claimRefund(M19, traderA);
+    assert.isAbove((await tokenBalance(aUsdcAta)) - aBefore, 0, "A refunded after upheld dispute");
+    assert.equal(await tokenBalance(getAssociatedTokenAddressSync(m19Yes, traderA.publicKey)), 0, "A's YES burned");
   });
 
   it("events: SettlementEvents carry price/time/outcome/fallback", async () => {

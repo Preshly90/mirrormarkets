@@ -1,22 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import type { PublicKey } from "@solana/web3.js";
+import { ComputeBudgetProgram, Transaction } from "@solana/web3.js";
 import type { MarketView } from "@/lib/predict/markets";
 import { getConnection } from "@/lib/solana/connection";
 import { AccountLink, TxLink } from "@/components/TxLink";
+import { useWallet } from "@/components/WalletProvider";
 import {
   OPERATOR_LABELS,
   PYTH_FEEDS,
   PYTH_RECEIVER_PROGRAM_ID,
+  buildClaimRefundInstruction,
   confPct,
   fetchPushFeedPrice,
+  fetchRefundState,
   fromTarget6dp,
   getSettlementProgramId,
   oracleConfigPda,
+  resolveRefundUiState,
   shortFeedId,
   type OracleAsset,
   type OracleMarketConfig,
   type PushFeedPrice,
+  type RefundState,
+  type RefundUiState,
 } from "@/lib/predict/oracle";
 import type { OracleMarketRow } from "@/hooks/useOracleMarket";
 
@@ -84,14 +92,65 @@ export function OracleSettlementPanel({
   row,
   chainConfig,
   chainError,
+  walletPublicKey,
 }: {
   market: MarketView;
   row: OracleMarketRow | null;
   chainConfig: OracleMarketConfig | null;
   chainError: string | null;
+  /** Connected wallet, when one is connected — the refund eligibility
+   *  check is per-wallet (holdings + claim-once record). Null when no
+   *  wallet is connected: market-level refund facts still show, but no
+   *  refund is promised to an unknown wallet. */
+  walletPublicKey?: PublicKey | null;
 }) {
   const [livePrice, setLivePrice] = useState<PushFeedPrice | null>(null);
   const [livePriceAge, setLivePriceAge] = useState<number | null>(null);
+  const [refund, setRefund] = useState<RefundState | null>(null);
+  const [refundError, setRefundError] = useState<string | null>(null);
+  // Claim flow (§4.2): the Phase 2 program is deployed (2026-12-04), so
+  // the eligible-state button sends a real claim_refund transaction
+  // with the connected wallet. Success refreshes the refund read so the
+  // panel flips to the claimed state; failure shows the error honestly.
+  const { provider: walletProvider } = useWallet();
+  const [claiming, setClaiming] = useState(false);
+  const [claimSig, setClaimSig] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
+
+  const refreshRefund = () => {
+    setRefund(null);
+    setRefundError(null);
+    void fetchRefundState(getConnection(), market.pda, walletPublicKey ?? null)
+      .then((state) => setRefund(state))
+      .catch((e) =>
+        setRefundError(e instanceof Error ? e.message : String(e)),
+      );
+  };
+
+  const claimRefund = async () => {
+    if (!walletProvider || !walletPublicKey || claiming) return;
+    setClaiming(true);
+    setClaimError(null);
+    setClaimSig(null);
+    try {
+      const ix = await buildClaimRefundInstruction(walletProvider, {
+        marketPda: market.pda,
+        marketId: market.marketId,
+      });
+      const tx = new Transaction();
+      tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }));
+      tx.add(ix);
+      const sig = await walletProvider.sendAndConfirm(tx);
+      setClaimSig(sig);
+      refreshRefund();
+    } catch (e) {
+      setClaimError(
+        e instanceof Error ? e.message : "Refund claim failed.",
+      );
+    } finally {
+      setClaiming(false);
+    }
+  };
 
   const asset = resolveOracleAsset(
     chainConfig?.assetSymbol ?? row?.asset_symbol,
@@ -139,6 +198,65 @@ export function OracleSettlementPanel({
       clearInterval(id);
     };
   }, [asset, settled]);
+
+  // Refund eligibility (§4.2) — read-only chain reads: escrow ATA
+  // balance, dispute account, the wallet's RefundClaim record, holdings
+  // and mint supplies. Re-read when the market or the wallet changes.
+  // Until the read lands (or if it fails) the panel shows no refund
+  // affordance and promises nothing.
+  useEffect(() => {
+    let cancelled = false;
+    setRefund(null);
+    setRefundError(null);
+    void fetchRefundState(getConnection(), market.pda, walletPublicKey ?? null)
+      .then((state) => {
+        if (!cancelled) setRefund(state);
+      })
+      .catch((e) => {
+        if (!cancelled)
+          setRefundError(e instanceof Error ? e.message : String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+    // market.pda is a PublicKey object; depend on its stable string form
+    // so the read does not re-fire on every parent render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [market.pda.toBase58(), walletPublicKey?.toBase58()]);
+
+  const timeoutPassed = settleStatus === "timeout";
+  const walletTokens =
+    refund?.walletYesMicro !== null &&
+    refund?.walletYesMicro !== undefined &&
+    refund?.walletNoMicro !== null &&
+    refund?.walletNoMicro !== undefined
+      ? refund.walletYesMicro + refund.walletNoMicro
+      : null;
+  const refundUi: RefundUiState | "loading" =
+    refund === null
+      ? refundError
+        ? "unknown"
+        : "loading"
+      : resolveRefundUiState({
+          settled,
+          timeoutPassed,
+          dispute: refund.dispute,
+          escrowBalanceMicro: refund.escrowBalanceMicro,
+          holdsTokens: walletPublicKey
+            ? walletTokens !== null && walletTokens > BigInt(0)
+            : null,
+          alreadyClaimed: refund.alreadyClaimed,
+        });
+  // "not-yet-eligible" splits two ways in the copy: the trigger has not
+  // fired yet (timeout/dispute), or it has fired but this wallet holds
+  // no tokens — nothing to refund to it.
+  const triggerMet =
+    refund !== null &&
+    (refund.dispute === "upheld" || timeoutPassed);
+  const escrowFunded =
+    refund?.escrowBalanceMicro !== null &&
+    refund?.escrowBalanceMicro !== undefined &&
+    refund.escrowBalanceMicro > BigInt(0);
 
   const observedPrice =
     chainConfig?.finalPriceRaw !== null &&
@@ -225,6 +343,11 @@ export function OracleSettlementPanel({
               Settlement transaction <TxLink signature={settleSignature} />
             </p>
           ) : null}
+          <p className="mt-2 text-slate-400">
+            A settled market can never be refunded — payouts are final.
+            Winning tokens are paid via claim_winnings; losing tokens pay
+            nothing.
+          </p>
         </div>
       ) : (
         <div className="rounded-lg bg-[#0B1220] px-3 py-2.5">
@@ -243,20 +366,136 @@ export function OracleSettlementPanel({
               Settlement timeout reached with no valid observation yet — the
               timeout fallback can now settle from the last pre-expiry push
               price. If no observation exists at all, the market stays
-              unsettled and there is no refund: the only recovery is
-              redeem_pair, which needs a YES and a NO token together
-              (1 YES + 1 NO → 1 mUSDC) and does not refund one-sided holders.
+              unsettled: see the refund status below for whether a refund
+              is available for this market.
             </p>
           ) : null}
         </div>
       )}
 
+      {/* Refund status (§4.2) — shown for every unsettled oracle market.
+          The affordance (claim action) appears ONLY in the eligible state;
+          every other state says plainly why no refund is available, and
+          no state promises a refund the chain cannot pay. */}
+      {!settled ? (
+        <div className="rounded-lg bg-[#0B1220] px-3 py-2.5">
+          <p className="font-semibold text-slate-200">Refund status</p>
+          {refundUi === "loading" ? (
+            <p className="mt-1 text-slate-400">
+              Checking refund status on-chain…
+            </p>
+          ) : refundUi === "refund-eligible" ? (
+            <>
+              <p className="mt-1 font-semibold text-emerald-300">
+                A refund is available for this wallet.
+                {refund?.estimatedRefundMicro !== null &&
+                refund?.estimatedRefundMicro !== undefined
+                  ? ` Your estimated share of the refund escrow is about ${formatUsd(refund.estimatedRefundMicro)} for your ${walletTokens?.toString() ?? "?"} YES/NO tokens.`
+                  : " The escrow is funded and you hold YES/NO tokens in this market."}
+              </p>
+              <p className="mt-1 text-slate-400">
+                The exact payout is computed on-chain at claim time from
+                the live escrow balance and token supplies — it may be less
+                if other holders claim first. Claiming burns all of your
+                YES and NO tokens for this market and can only be done once
+                per wallet.
+              </p>
+              <button
+                type="button"
+                onClick={() => void claimRefund()}
+                disabled={claiming || !walletProvider}
+                title={
+                  walletProvider
+                    ? "Claim your pro-rata refund share from the escrow"
+                    : "Connect your wallet to claim a refund"
+                }
+                className="mt-2 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-1.5 text-xs font-medium text-emerald-300 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {claiming ? "Claiming…" : "Claim refund"}
+              </button>
+              {claimSig ? (
+                <p className="mt-1 text-xs text-emerald-300">
+                  Refund claimed — <TxLink signature={claimSig} />
+                </p>
+              ) : null}
+              {claimError ? (
+                <p className="mt-1 text-xs text-amber-300">
+                  Refund claim failed: {claimError}
+                </p>
+              ) : null}
+              {!walletProvider ? (
+                <p className="mt-1 text-xs text-slate-500">
+                  Connect your wallet to claim — the refund is paid to the
+                  wallet holding the YES/NO tokens.
+                </p>
+              ) : null}
+            </>
+          ) : refundUi === "refund-claimed" ? (
+            <p className="mt-1 text-slate-400">
+              You have already claimed a refund for this market
+              {refund?.claim
+                ? ` — ${formatUsd(refund.claim.amountPaidMicro)} paid for ${refund.claim.tokensBurned.toString()} YES/NO tokens burned`
+                : ""}
+              . A refund can only be claimed once per wallet, so no further
+              refund is available for this wallet on this market.
+            </p>
+          ) : refundUi === "dispute-active" ? (
+            <p className="mt-1 text-amber-300">
+              A dispute is active for this market, so settlement and refunds
+              are both paused until it is decided. If the challenge is
+              upheld, the bond returns to the challenger and refunds open
+              for token holders (where a refund escrow was funded); if it is
+              rejected, or expires undecided, settlement unblocks. Disputes
+              are decided by the project adjudicator key — not by an
+              independent third-party adjudicator.
+            </p>
+          ) : refundUi === "no-escrow" ? (
+            <p className="mt-1 text-slate-400">
+              No refund is possible for this market. The creator funded no
+              refund escrow when this market was created — or the
+              escrow&apos;s funds have already been paid out — so there is
+              nothing to refund from. The only recovery is redeem_pair
+              (1 YES + 1 NO → 1 mUSDC), which needs both sides together and
+              does not refund one-sided holders.
+            </p>
+          ) : refundUi === "not-yet-eligible" && triggerMet && walletPublicKey ? (
+            <p className="mt-1 text-slate-400">
+              A refund is open for this market, but this wallet holds no YES
+              or NO tokens in it, so there is nothing to refund to this
+              wallet.
+            </p>
+          ) : refundUi === "not-yet-eligible" ? (
+            <>
+              <p className="mt-1 text-slate-400">
+                No refund is open yet. A refund can only open if this market
+                never settles and either the settle timeout passes or a
+                dispute is upheld — and only then for wallets holding YES or
+                NO tokens, where the creator funded a refund escrow.
+                {escrowFunded
+                  ? ` This market's refund escrow is funded (${formatUsd(refund?.escrowBalanceMicro ?? BigInt(0))}).`
+                  : ""}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Separately, redeem_pair always lets a YES + NO pair be
+                redeemed for 1 mUSDC — it is pair recovery, not a refund for
+                one-sided holders.
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-slate-400">
+              {walletPublicKey
+                ? "Refund status could not be read from the chain right now — try again later. No refund is shown until eligibility can be verified."
+                : "Connect your wallet to check whether you can claim a refund for this market — eligibility depends on your YES/NO holdings and whether you have already claimed."}
+            </p>
+          )}
+        </div>
+      ) : null}
+
       {settleStatus === "settlement-failed" ? (
         <p className="font-semibold text-amber-300">
-          Settlement failed and no observation could be found. The market cannot be
-          resolved and there is no refund — the only recovery is redeem_pair
-          (1 YES + 1 NO → 1 mUSDC), which needs both sides together and does
-          not refund one-sided holders.
+          Settlement failed and no observation could be found. The market
+          stays unsettled, so settlement can be retried — the refund status
+          above states whether a refund is available for this market.
         </p>
       ) : null}
 
@@ -287,6 +526,13 @@ export function OracleSettlementPanel({
             No one — not the creator, not the MirrorMarkets team — can change the outcome
             after creation. Settlement is permissionless: anyone can submit the settle
             transaction once the market has expired.
+          </li>
+          <li>
+            If the market never settles, a refund is possible only where the
+            creator funded a refund escrow at creation, and only after the
+            settle timeout passes or a dispute is upheld — for wallets that
+            hold YES or NO tokens and have not claimed before. See the refund
+            status above; a settled market can never be refunded.
           </li>
         </ul>
         <p className="mt-2 text-xs text-slate-500">

@@ -8,6 +8,263 @@
   },
   "instructions": [
     {
+      "name": "add_allowed_feed",
+      "discriminator": [
+        80,
+        57,
+        151,
+        218,
+        127,
+        103,
+        175,
+        246
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pause_config"
+        }
+      ],
+      "args": [
+        {
+          "name": "feed_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "asset_symbol",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "name": "challenge_dispute",
+      "discriminator": [
+        193,
+        17,
+        45,
+        16,
+        194,
+        83,
+        147,
+        65
+      ],
+      "accounts": [
+        {
+          "name": "challenger",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "market",
+          "docs": [
+            "collateral mint and to confirm it matches the config."
+          ]
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "dispute",
+          "docs": [
+            "The dispute account (one per market, ever). `init` fails if a",
+            "dispute already exists for this market."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  105,
+                  115,
+                  112,
+                  117,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bond_ata",
+          "docs": [
+            "The dispute PDA's bond ATA (init here, owned by the dispute PDA)."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "dispute"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "collateral_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "challenger_ata",
+          "docs": [
+            "The challenger's collateral ATA (bond source)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "collateral_mint"
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "evidence_hash",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        },
+        {
+          "name": "evidence_uri",
+          "type": "string"
+        }
+      ]
+    },
+    {
       "name": "claim_creator_fees",
       "discriminator": [
         0,
@@ -87,6 +344,161 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "claim_refund",
+      "discriminator": [
+        15,
+        16,
+        30,
+        161,
+        255,
+        228,
+        97,
+        60
+      ],
+      "accounts": [
+        {
+          "name": "claimant",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "dispute",
+          "docs": [
+            "uninitialized account (no dispute ever posted) — read in the",
+            "handler, never assumed to exist."
+          ]
+        },
+        {
+          "name": "refund_escrow",
+          "docs": [
+            "signs the escrow payout via `invoke_signed`. Holds no data."
+          ],
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  102,
+                  117,
+                  110,
+                  100,
+                  95,
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "escrow_ata",
+          "docs": [
+            "The escrow ATA (owned by the refund PDA, for the collateral mint)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "claimant_ata",
+          "docs": [
+            "Claimant's collateral ATA (refund destination)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "yes_mint",
+          "docs": [
+            "YES mint. `mut` because the claim BURNS the claimant's YES tokens",
+            "(burn decreases mint supply, so the SPL Token Burn CPI requires the",
+            "mint writable — without `mut` the runtime rejects the CPI with",
+            "\"writable privilege escalated\", found live 2026-12-04)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "no_mint",
+          "docs": [
+            "NO mint. `mut` for the same reason (NO burn)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "claimant_yes_ata",
+          "docs": [
+            "Claimant's YES token account (burned in full by this claim)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "claimant_no_ata",
+          "docs": [
+            "Claimant's NO token account (burned in full by this claim)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "refund_claim",
+          "docs": [
+            "Claim-once record. `init` fails if this wallet already claimed."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  102,
+                  117,
+                  110,
+                  100,
+                  95,
+                  99,
+                  108,
+                  97,
+                  105,
+                  109
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              },
+              {
+                "kind": "account",
+                "path": "claimant"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
         }
       ],
       "args": []
@@ -226,6 +638,148 @@
           ]
         },
         {
+          "name": "global_config",
+          "docs": [
+            "Global policy (§2.1 verification, §4.3 allowlist + approved mint);",
+            "must be initialized once via `initialize_global_config`."
+          ]
+        },
+        {
+          "name": "refund_escrow",
+          "docs": [
+            "Zero-data system account that owns the escrow ATA; it holds no",
+            "data and signs escrow payouts via `invoke_signed` in `claim_refund`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  114,
+                  101,
+                  102,
+                  117,
+                  110,
+                  100,
+                  95,
+                  101,
+                  115,
+                  99,
+                  114,
+                  111,
+                  119
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "refund_escrow_ata",
+          "docs": [
+            "The refund escrow ATA (§4.2), created here and owned by the refund",
+            "PDA. Funded below with `refund_escrow_amount` from the creator."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "account",
+                "path": "refund_escrow"
+              },
+              {
+                "kind": "const",
+                "value": [
+                  6,
+                  221,
+                  246,
+                  225,
+                  215,
+                  101,
+                  161,
+                  147,
+                  217,
+                  203,
+                  225,
+                  70,
+                  206,
+                  235,
+                  121,
+                  172,
+                  28,
+                  180,
+                  133,
+                  237,
+                  95,
+                  91,
+                  55,
+                  145,
+                  58,
+                  140,
+                  245,
+                  133,
+                  126,
+                  255,
+                  0,
+                  169
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "collateral_mint"
+              }
+            ],
+            "program": {
+              "kind": "const",
+              "value": [
+                140,
+                151,
+                37,
+                143,
+                78,
+                36,
+                137,
+                241,
+                187,
+                61,
+                16,
+                41,
+                20,
+                142,
+                13,
+                131,
+                11,
+                90,
+                19,
+                153,
+                218,
+                255,
+                16,
+                132,
+                4,
+                142,
+                123,
+                216,
+                219,
+                233,
+                248,
+                89
+              ]
+            }
+          }
+        },
+        {
+          "name": "creator_funding_ata",
+          "docs": [
+            "The creator's collateral ATA — the source of the escrow funding."
+          ],
+          "writable": true
+        },
+        {
           "name": "collateral_mint",
           "docs": [
             "Any SPL mint is accepted as collateral (pm-AMM supports any mint);",
@@ -245,6 +799,10 @@
         {
           "name": "token_program",
           "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "associated_token_program",
+          "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
         },
         {
           "name": "rent",
@@ -320,6 +878,176 @@
         {
           "name": "settle_timeout_secs",
           "type": "u64"
+        },
+        {
+          "name": "refund_escrow_amount",
+          "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "expire_dispute",
+      "discriminator": [
+        241,
+        116,
+        178,
+        182,
+        234,
+        173,
+        61,
+        120
+      ],
+      "accounts": [
+        {
+          "name": "caller",
+          "docs": [
+            "Anyone may expire an undecided dispute after its deadline."
+          ],
+          "signer": true
+        },
+        {
+          "name": "dispute",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  105,
+                  115,
+                  112,
+                  117,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "dispute.market_pda",
+                "account": "MarketDispute"
+              }
+            ]
+          }
+        },
+        {
+          "name": "bond_ata",
+          "docs": [
+            "The dispute PDA's bond ATA."
+          ],
+          "writable": true
+        },
+        {
+          "name": "challenger_ata",
+          "docs": [
+            "Challenger's collateral ATA (bond returns here on expiry)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "initialize_global_config",
+      "discriminator": [
+        113,
+        216,
+        122,
+        131,
+        225,
+        209,
+        22,
+        55
+      ],
+      "accounts": [
+        {
+          "name": "payer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pause_config",
+          "docs": [
+            "The pause switch; its authority governs global config."
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "require_full",
+          "type": "bool"
+        },
+        {
+          "name": "min_partial_signatures",
+          "type": "u8"
+        },
+        {
+          "name": "max_fallback_age_secs",
+          "type": "u64"
+        },
+        {
+          "name": "approved_collateral_mint",
+          "type": "pubkey"
+        },
+        {
+          "name": "adjudicator",
+          "type": "pubkey"
+        },
+        {
+          "name": "challenge_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "dispute_bond_amount",
+          "type": "u64"
+        },
+        {
+          "name": "feeds",
+          "type": {
+            "vec": {
+              "defined": {
+                "name": "FeedEntryInput"
+              }
+            }
+          }
         }
       ]
     },
@@ -376,6 +1104,207 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "remove_allowed_feed",
+      "discriminator": [
+        105,
+        104,
+        232,
+        115,
+        62,
+        126,
+        247,
+        96
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pause_config"
+        }
+      ],
+      "args": [
+        {
+          "name": "feed_id",
+          "type": {
+            "array": [
+              "u8",
+              32
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "resolve_dispute",
+      "discriminator": [
+        231,
+        6,
+        202,
+        6,
+        96,
+        103,
+        12,
+        230
+      ],
+      "accounts": [
+        {
+          "name": "adjudicator",
+          "docs": [
+            "Must be the adjudicator key in global config."
+          ],
+          "signer": true
+        },
+        {
+          "name": "dispute",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  105,
+                  115,
+                  112,
+                  117,
+                  116,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "config.market_pda",
+                "account": "OracleMarketConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "config"
+        },
+        {
+          "name": "global_config"
+        },
+        {
+          "name": "bond_ata",
+          "docs": [
+            "The dispute PDA's bond ATA."
+          ],
+          "writable": true
+        },
+        {
+          "name": "challenger_ata",
+          "docs": [
+            "Challenger's collateral ATA (bond destination when upheld)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "creator_ata",
+          "docs": [
+            "Creator's collateral ATA (bond destination when rejected)."
+          ],
+          "writable": true
+        },
+        {
+          "name": "token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": [
+        {
+          "name": "upheld",
+          "type": "bool"
+        }
+      ]
+    },
+    {
+      "name": "rotate_pause_authority",
+      "discriminator": [
+        30,
+        65,
+        235,
+        29,
+        171,
+        205,
+        28,
+        136
+      ],
+      "accounts": [
+        {
+          "name": "pause_authority",
+          "signer": true
+        },
+        {
+          "name": "pause_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  112,
+                  97,
+                  117,
+                  115,
+                  101
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "new_authority",
+          "type": "pubkey"
+        }
+      ]
     },
     {
       "name": "set_paused",
@@ -531,6 +1460,20 @@
           ]
         },
         {
+          "name": "global_config",
+          "docs": [
+            "Global policy (§2.1 verification level, §2.2 fallback age bound).",
+            "Must be initialized once via `initialize_global_config`."
+          ]
+        },
+        {
+          "name": "dispute",
+          "docs": [
+            "uninitialized account (no dispute ever posted) — read in the",
+            "handler; an Active dispute blocks settlement."
+          ]
+        },
+        {
           "name": "pm_amm_program"
         }
       ],
@@ -636,13 +1579,121 @@
           ]
         },
         {
+          "name": "global_config",
+          "docs": [
+            "Global policy (§2.1 verification level, §2.2 fallback age bound).",
+            "Must be initialized once via `initialize_global_config`."
+          ]
+        },
+        {
+          "name": "dispute",
+          "docs": [
+            "uninitialized account (no dispute ever posted) — read in the",
+            "handler; an Active dispute blocks settlement."
+          ]
+        },
+        {
           "name": "pm_amm_program"
         }
       ],
       "args": []
+    },
+    {
+      "name": "update_global_config",
+      "discriminator": [
+        164,
+        84,
+        130,
+        189,
+        111,
+        58,
+        250,
+        200
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "signer": true
+        },
+        {
+          "name": "global_config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  116,
+                  116,
+                  108,
+                  101,
+                  109,
+                  101,
+                  110,
+                  116,
+                  95,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "pause_config",
+          "docs": [
+            "The pause switch; its authority governs global config."
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "require_full",
+          "type": "bool"
+        },
+        {
+          "name": "min_partial_signatures",
+          "type": "u8"
+        },
+        {
+          "name": "max_fallback_age_secs",
+          "type": "u64"
+        },
+        {
+          "name": "adjudicator",
+          "type": "pubkey"
+        },
+        {
+          "name": "challenge_window_secs",
+          "type": "u64"
+        },
+        {
+          "name": "dispute_bond_amount",
+          "type": "u64"
+        }
+      ]
     }
   ],
   "accounts": [
+    {
+      "name": "MarketDispute",
+      "discriminator": [
+        195,
+        154,
+        226,
+        51,
+        160,
+        133,
+        246,
+        159
+      ]
+    },
     {
       "name": "OracleMarketConfig",
       "discriminator": [
@@ -654,6 +1705,32 @@
         182,
         38,
         201
+      ]
+    },
+    {
+      "name": "RefundClaim",
+      "discriminator": [
+        141,
+        131,
+        251,
+        43,
+        14,
+        187,
+        12,
+        52
+      ]
+    },
+    {
+      "name": "SettlementConfig",
+      "discriminator": [
+        205,
+        26,
+        40,
+        112,
+        76,
+        134,
+        3,
+        14
       ]
     },
     {
@@ -685,6 +1762,71 @@
       ]
     },
     {
+      "name": "DisputeChallenged",
+      "discriminator": [
+        173,
+        251,
+        4,
+        25,
+        151,
+        44,
+        125,
+        132
+      ]
+    },
+    {
+      "name": "DisputeExpired",
+      "discriminator": [
+        28,
+        47,
+        191,
+        124,
+        204,
+        113,
+        101,
+        116
+      ]
+    },
+    {
+      "name": "DisputeResolved",
+      "discriminator": [
+        121,
+        64,
+        249,
+        153,
+        139,
+        128,
+        236,
+        187
+      ]
+    },
+    {
+      "name": "FeedAllowlistUpdated",
+      "discriminator": [
+        203,
+        35,
+        159,
+        134,
+        134,
+        5,
+        211,
+        25
+      ]
+    },
+    {
+      "name": "GlobalConfigUpdated",
+      "discriminator": [
+        232,
+        238,
+        158,
+        123,
+        210,
+        172,
+        159,
+        46
+      ]
+    },
+    {
       "name": "OracleMarketCreated",
       "discriminator": [
         101,
@@ -695,6 +1837,32 @@
         198,
         22,
         237
+      ]
+    },
+    {
+      "name": "PauseAuthorityRotated",
+      "discriminator": [
+        96,
+        179,
+        152,
+        87,
+        188,
+        77,
+        206,
+        74
+      ]
+    },
+    {
+      "name": "RefundClaimed",
+      "discriminator": [
+        136,
+        64,
+        242,
+        99,
+        4,
+        244,
+        208,
+        130
       ]
     },
     {
@@ -801,6 +1969,61 @@
       "code": 6017,
       "name": "ArithmeticError",
       "msg": "Arithmetic error"
+    },
+    {
+      "code": 6018,
+      "name": "InsufficientVerificationLevel",
+      "msg": "Price update verification level is insufficient for the configured policy"
+    },
+    {
+      "code": 6019,
+      "name": "NotBoundaryObservation",
+      "msg": "Price update is not the first observation at or after expiry"
+    },
+    {
+      "code": 6020,
+      "name": "DisputeActive",
+      "msg": "A dispute is active for this market; settlement is blocked"
+    },
+    {
+      "code": 6021,
+      "name": "InvalidDispute",
+      "msg": "Dispute is not in a state that permits this action"
+    },
+    {
+      "code": 6022,
+      "name": "FeedNotAllowlisted",
+      "msg": "Feed is not on the allowlist"
+    },
+    {
+      "code": 6023,
+      "name": "CollateralNotApproved",
+      "msg": "Collateral mint is not approved"
+    },
+    {
+      "code": 6024,
+      "name": "RefundNotAvailable",
+      "msg": "Market is not eligible for a refund"
+    },
+    {
+      "code": 6025,
+      "name": "NoRefundEscrow",
+      "msg": "Refund escrow is empty or was not funded"
+    },
+    {
+      "code": 6026,
+      "name": "RefundAlreadyClaimed",
+      "msg": "Refund has already been claimed by this wallet for this market"
+    },
+    {
+      "code": 6027,
+      "name": "InvalidBondAmount",
+      "msg": "Dispute bond amount is invalid"
+    },
+    {
+      "code": 6028,
+      "name": "InvalidGlobalConfig",
+      "msg": "Global config is invalid"
     }
   ],
   "types": [
@@ -836,6 +2059,179 @@
       }
     },
     {
+      "name": "DisputeChallenged",
+      "docs": [
+        "Emitted by `challenge_dispute` (§4.1)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "challenger",
+            "type": "pubkey"
+          },
+          {
+            "name": "bond_amount",
+            "type": "u64"
+          },
+          {
+            "name": "evidence_hash",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "deadline_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DisputeExpired",
+      "docs": [
+        "Emitted by `expire_dispute` (§4.1)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DisputeResolved",
+      "docs": [
+        "Emitted by `resolve_dispute` (§4.1)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "adjudicator",
+            "type": "pubkey"
+          },
+          {
+            "name": "upheld",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DisputeStatus",
+      "docs": [
+        "§4.1 dispute lifecycle states. Exactly one dispute account may ever",
+        "exist per market (seeds `[\"dispute\", market_pda]`): a second challenge",
+        "after a final outcome is not possible, which also bounds griefing."
+      ],
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Active"
+          },
+          {
+            "name": "Upheld"
+          },
+          {
+            "name": "Rejected"
+          },
+          {
+            "name": "Expired"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedAllowlistUpdated",
+      "docs": [
+        "Emitted by `add_allowed_feed` / `remove_allowed_feed` (§4.3)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "asset_symbol",
+            "type": {
+              "array": [
+                "u8",
+                16
+              ]
+            }
+          },
+          {
+            "name": "allowlisted",
+            "type": "bool"
+          },
+          {
+            "name": "updated_by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FeedEntryInput",
+      "docs": [
+        "One feed→asset binding, passed as an instruction argument to",
+        "`initialize_global_config` / `add_allowed_feed`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feed_id",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "asset_symbol",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
       "name": "FinalOutcome",
       "docs": [
         "Outcome written once by `settle` / `settle_timeout_fallback`."
@@ -848,6 +2244,121 @@
           },
           {
             "name": "No"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GlobalConfigUpdated",
+      "docs": [
+        "Emitted by `initialize_global_config` and `update_global_config`."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "require_full",
+            "type": "bool"
+          },
+          {
+            "name": "min_partial_signatures",
+            "type": "u8"
+          },
+          {
+            "name": "max_fallback_age_secs",
+            "type": "u64"
+          },
+          {
+            "name": "approved_collateral_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "adjudicator",
+            "type": "pubkey"
+          },
+          {
+            "name": "challenge_window_secs",
+            "type": "u64"
+          },
+          {
+            "name": "dispute_bond_amount",
+            "type": "u64"
+          },
+          {
+            "name": "updated_by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "MarketDispute",
+      "docs": [
+        "§4.1 dispute account. Seeds: `[\"dispute\", market_pda]`.",
+        "Created by `challenge_dispute` (challenger posts the bond in mUSDC to",
+        "this PDA's ATA); resolved by `resolve_dispute` (adjudicator) or",
+        "`expire_dispute` (anyone, after the deadline)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "challenger",
+            "type": "pubkey"
+          },
+          {
+            "name": "bond_amount",
+            "type": "u64"
+          },
+          {
+            "name": "evidence_hash",
+            "docs": [
+              "sha256 of the evidence document (the immutable reference)."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "evidence_uri",
+            "docs": [
+              "Off-chain evidence location (IPFS/HTTPS link), ≤128 bytes."
+            ],
+            "type": "string"
+          },
+          {
+            "name": "created_ts",
+            "type": "i64"
+          },
+          {
+            "name": "deadline_ts",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "DisputeStatus"
+              }
+            }
+          },
+          {
+            "name": "resolution_ts",
+            "docs": [
+              "Set by resolve/expire (0 while Active)."
+            ],
+            "type": "i64"
           }
         ]
       }
@@ -1099,6 +2610,228 @@
           {
             "name": "expiry_ts",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PauseAuthorityRotated",
+      "docs": [
+        "Emitted by `rotate_pause_authority` (§2.3)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "old_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "new_authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "rotated_by",
+            "type": "pubkey"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RefundClaim",
+      "docs": [
+        "§4.2 refund claim record — claim-once protection. Seeds:",
+        "`[\"refund_claim\", market_pda, claimant]`. The account is created by",
+        "`claim_refund`; Anchor's `init` fails if it already exists, so a",
+        "second claim by the same wallet on the same market can never execute."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market_pda",
+            "type": "pubkey"
+          },
+          {
+            "name": "claimant",
+            "type": "pubkey"
+          },
+          {
+            "name": "tokens_burned",
+            "docs": [
+              "YES + NO tokens burned by this claim."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "amount_paid",
+            "docs": [
+              "mUSDC micro-units paid from the refund escrow."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "claimed_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "RefundClaimed",
+      "docs": [
+        "Emitted by `claim_refund` (§4.2)."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market_id",
+            "type": "u64"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "claimant",
+            "type": "pubkey"
+          },
+          {
+            "name": "tokens_burned",
+            "type": "u64"
+          },
+          {
+            "name": "amount_paid",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SettlementConfig",
+      "docs": [
+        "§2.1 / §4.3 global policy account. Seeds: `[\"settlement_config\"]`.",
+        "Created once by `initialize_global_config` (signer must be the current",
+        "pause authority) and updated only by that authority.",
+        "",
+        "DESIGN: the verification policy, feed allowlist and approved collateral",
+        "mint live here — NOT in `OracleMarketConfig` — so the per-market layout",
+        "never changes. The two already-settled live markets' configs (and the",
+        "sync decoder, which reads the fixed 308-byte layout) keep working",
+        "under the new program. A market created before this account existed",
+        "settles under the policy in force at settle time; the policy values are",
+        "themselves auditable on-chain (every change emits an event).",
+        "",
+        "Cluster policy: this program is deployed per cluster. The devnet",
+        "deployment is initialized with `require_full = false` and",
+        "`min_partial_signatures = 5` (devnet-partial, explicitly labelled).",
+        "A mainnet deployment MUST be initialized with `require_full = true`;",
+        "the program cannot detect its cluster on-chain, so the deployment",
+        "checklist (docs/ORACLE_SETTLEMENT_ARCHITECTURE.md) requires it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "require_full",
+            "docs": [
+              "If true, only `VerificationLevel::Full` settles. Mainnet: true."
+            ],
+            "type": "bool"
+          },
+          {
+            "name": "min_partial_signatures",
+            "docs": [
+              "Devnet-partial minimum guardian signatures (ignored when",
+              "`require_full` is true). 1..=13."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "max_fallback_age_secs",
+            "docs": [
+              "§2.2 fallback age bound: a fallback observation must satisfy",
+              "`publish_time >= end_ts - max_fallback_age_secs`. 1..=7 days."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "approved_collateral_mint",
+            "docs": [
+              "§4.3 the only approved collateral mint (mUSDC on devnet)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "adjudicator",
+            "docs": [
+              "§4.1 adjudicator key. Provider-neutral placeholder: the builder",
+              "wallet until a verified third-party adjudication provider is",
+              "integrated (see docs — adjudication is NOT a verified external",
+              "provider today; do not market it as one)."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "challenge_window_secs",
+            "docs": [
+              "§4.1 seconds an adjudicator has to decide after a challenge."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "dispute_bond_amount",
+            "docs": [
+              "§4.1 dispute bond in collateral micro-units (6dp)."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "feed_count",
+            "docs": [
+              "Number of allowlisted feeds below."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "feed_ids",
+            "docs": [
+              "§4.3 allowlisted feed IDs (first `feed_count` entries are live)."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    32
+                  ]
+                },
+                8
+              ]
+            }
+          },
+          {
+            "name": "asset_symbols",
+            "docs": [
+              "Canonical asset symbol per feed (first `feed_count` entries live;",
+              "ASCII, zero-padded, e.g. `SOL`, `BTC`, `ETH`)."
+            ],
+            "type": {
+              "array": [
+                {
+                  "array": [
+                    "u8",
+                    16
+                  ]
+                },
+                8
+              ]
+            }
           }
         ]
       }

@@ -29,6 +29,11 @@ NOTE: PriceFeedMessage in this SDK version carries NO prev_price /
 prev_conf — only a prev_publish_time timestamp. The timeout fallback
 therefore uses only the current observation when it predates expiry.
 
+Phase 2 accounts: Partial verification serializes as TWO bytes
+([0x00, num_signatures] @40-41), shifting feed_id to @42 and every
+later field by +1 (134 bytes total); Full stays 133 bytes with feed_id
+@41. The generator handles both via the `verification` parameter.
+
 All accounts share one publish_time T = now + 480s. Tests create markets
 with end_ts = T, so the SOL/BTC observations are exactly at expiry (inside
 the AtExpiry window) and ~seconds old for AtSettlement markets.
@@ -80,19 +85,33 @@ def new_address() -> str:
         os.unlink(path)
 
 
-def price_update_bytes(feed_hex, price, conf, expo, publish_time, prev_publish_time):
-    data = bytearray(133)
+def price_update_bytes(feed_hex, price, conf, expo, publish_time, prev_publish_time,
+                       verification=("full",)):
+    """Build a fabricated PriceUpdateV2 account.
+
+    verification: ("full",) -> 133 bytes, level byte 0x01 @40, feed_id @41.
+    verification: ("partial", n) -> 134 bytes, level bytes [0x00, n] @40-41,
+    feed_id @42 (Partial serializes as two bytes, shifting every field by 1).
+    """
+    full = verification[0] == "full"
+    data = bytearray(133 if full else 134)
     data[0:8] = DISCRIMINATOR
-    data[40] = 0x01  # VerificationLevel::Full
-    data[41:73] = bytes.fromhex(feed_hex)
-    struct.pack_into("<q", data, 73, price)
-    struct.pack_into("<Q", data, 81, conf)
-    struct.pack_into("<i", data, 89, expo)
-    struct.pack_into("<q", data, 93, publish_time)
-    struct.pack_into("<q", data, 101, prev_publish_time)
-    struct.pack_into("<q", data, 109, price)   # ema_price
-    struct.pack_into("<Q", data, 117, conf)    # ema_conf
-    struct.pack_into("<Q", data, 125, 0)       # posted_slot
+    off = 0
+    if full:
+        data[40] = 0x01  # VerificationLevel::Full
+    else:
+        data[40] = 0x00  # VerificationLevel::Partial
+        data[41] = verification[1]
+        off = 1
+    data[41 + off:73 + off] = bytes.fromhex(feed_hex)
+    struct.pack_into("<q", data, 73 + off, price)
+    struct.pack_into("<Q", data, 81 + off, conf)
+    struct.pack_into("<i", data, 89 + off, expo)
+    struct.pack_into("<q", data, 93 + off, publish_time)
+    struct.pack_into("<q", data, 101 + off, prev_publish_time)
+    struct.pack_into("<q", data, 109 + off, price)   # ema_price
+    struct.pack_into("<Q", data, 117 + off, conf)    # ema_conf
+    struct.pack_into("<Q", data, 125 + off, 0)       # posted_slot
     return bytes(data)
 
 
@@ -108,33 +127,54 @@ def main():
     eth_conf = 145_628_800           # 0.08%
 
     specs = {
-        # name: (feed, price, conf, expo, publish_time, owner)
-        "pxSol": (SOL_FEED, sol_price, sol_conf, -8, t, RECEIVER),
-        "pxBtc": (BTC_FEED, btc_price, btc_conf, -8, t, RECEIVER),
-        "pxEth": (ETH_FEED, eth_price, eth_conf, -8, t, RECEIVER),
+        # name: (feed, price, conf, expo, publish_time, owner, verification)
+        "pxSol": (SOL_FEED, sol_price, sol_conf, -8, t, RECEIVER, ("full",)),
+        "pxBtc": (BTC_FEED, btc_price, btc_conf, -8, t, RECEIVER, ("full",)),
+        "pxEth": (ETH_FEED, eth_price, eth_conf, -8, t, RECEIVER, ("full",)),
         # Stale for AtExpiry (publish before the window) and for
         # AtSettlement (age > max_staleness at settle time).
-        "pxStale": (SOL_FEED, sol_price, sol_conf, -8, t - 3600, RECEIVER),
+        "pxStale": (SOL_FEED, sol_price, sol_conf, -8, t - 3600, RECEIVER, ("full",)),
         # Confidence 5% of price vs 2% max.
-        "pxHighConf": (SOL_FEED, sol_price, 361_550_000, -8, t, RECEIVER),
+        "pxHighConf": (SOL_FEED, sol_price, 361_550_000, -8, t, RECEIVER, ("full",)),
         # Exponent out of range.
-        "pxBadExpo": (SOL_FEED, sol_price, sol_conf, -19, t, RECEIVER),
+        "pxBadExpo": (SOL_FEED, sol_price, sol_conf, -19, t, RECEIVER, ("full",)),
         # Non-positive price.
-        "pxZeroPrice": (SOL_FEED, 0, 0, -8, t, RECEIVER),
+        "pxZeroPrice": (SOL_FEED, 0, 0, -8, t, RECEIVER, ("full",)),
         # Owned by the System Program, not the receiver.
-        "pxWrongOwner": (SOL_FEED, sol_price, sol_conf, -8, t, SYSTEM_PROGRAM),
+        "pxWrongOwner": (SOL_FEED, sol_price, sol_conf, -8, t, SYSTEM_PROGRAM, ("full",)),
         # Post-expiry observation: no pre-expiry price to fall back to.
-        "pxFallbackLate": (SOL_FEED, sol_price, sol_conf, -8, t + 7200, RECEIVER),
+        "pxFallbackLate": (SOL_FEED, sol_price, sol_conf, -8, t + 7200, RECEIVER, ("full",)),
         # Stale for an AtSettlement market (age ~3600s at settle time).
-        "pxStaleFresh": (SOL_FEED, sol_price, sol_conf, -8, t - 3600, RECEIVER),
+        "pxStaleFresh": (SOL_FEED, sol_price, sol_conf, -8, t - 3600, RECEIVER, ("full",)),
+        # ---- Phase 2 (§2.1 verification levels) ----
+        # Partial(5): meets the devnet minimum -> accepted.
+        "pxPartial5": (SOL_FEED, sol_price, sol_conf, -8, t, RECEIVER, ("partial", 5)),
+        # Partial(1): below the devnet minimum -> rejected.
+        "pxPartial1": (SOL_FEED, sol_price, sol_conf, -8, t, RECEIVER, ("partial", 1)),
+        # ---- Phase 2 (§2.2 boundary / window edges) ----
+        # Exactly at the window end (publish == end_ts + 3600) with a
+        # pre-expiry predecessor -> the last acceptable boundary update.
+        "pxWindowEdge": (SOL_FEED, sol_price, sol_conf, -8, t + 3600, RECEIVER, ("full",)),
+        # One second past the window end -> outside the window.
+        "pxWindowLate": (SOL_FEED, sol_price, sol_conf, -8, t + 3601, RECEIVER, ("full",)),
+        # Inside the window but NOT the first post-expiry observation
+        # (predecessor already past expiry) -> rejected by the boundary rule.
+        "pxBoundaryLate": (SOL_FEED, sol_price, sol_conf, -8, t + 100, RECEIVER, ("full",)),
+    }
+
+    # Per-account prev_publish_time overrides (default: publish_time - 3600).
+    prev_overrides = {
+        "pxWindowEdge": t - 1,
+        "pxBoundaryLate": t + 50,
+        "pxWindowLate": t,
     }
 
     manifest = {"publish_time": t, "accounts": {}}
     args_lines = []
-    for name, (feed, price, conf, expo, publish_time, owner) in specs.items():
+    for name, (feed, price, conf, expo, publish_time, owner, verification) in specs.items():
         addr = new_address()
-        data = price_update_bytes(feed, price, conf, expo, publish_time,
-                                  publish_time - 3600)
+        prev = prev_overrides.get(name, publish_time - 3600)
+        data = price_update_bytes(feed, price, conf, expo, publish_time, prev, verification)
         account = {
             "pubkey": addr,
             "account": {

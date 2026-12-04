@@ -149,12 +149,32 @@ describe("buildResolutionReceipt", () => {
     expect(receipt?.warnings.join(" ")).toMatch(/disagrees with the on-chain config/);
   });
 
+  it("records the refund honestly: a settled market can never be refunded", () => {
+    const receipt = buildResolutionReceipt(settledConfig(), eventRow());
+    expect(receipt?.refund.available).toBe(false);
+    expect(receipt?.refund.reason).toMatch(/never settle/);
+    // Escrow balance was not read for this receipt — recorded as unknown,
+    // never invented.
+    expect(receipt?.refund.escrowKnown).toBe(false);
+    expect(receipt?.refund.escrowBalanceMicro).toBeNull();
+  });
+
+  it("records the escrow balance when the caller supplies the live read", () => {
+    const receipt = buildResolutionReceipt(settledConfig(), eventRow(), {
+      refundEscrowBalanceMicro: BigInt(10_000_000),
+    });
+    expect(receipt?.refund.available).toBe(false);
+    expect(receipt?.refund.escrowKnown).toBe(true);
+    expect(receipt?.refund.escrowBalanceMicro).toBe("10000000");
+  });
+
   it("JSON export round-trips with string bigints", () => {
     const receipt = buildResolutionReceipt(settledConfig(), eventRow());
     const parsed = JSON.parse(receiptToJson(receipt as never));
     expect(typeof parsed.targetPrice.microUnits).toBe("string");
     expect(parsed.confidence.value).toBeNull();
     expect(parsed.verificationLevel.value).toBeNull();
+    expect(parsed.refund.available).toBe(false);
   });
 
   it("falls back to the indexed row when the chain read fails, labelled as cache", () => {
@@ -201,6 +221,13 @@ describe("ResolutionReceipt component — honest labels", () => {
     expect(src).toContain("Not recorded on-chain");
     expect(src).toContain("pre-§2.1");
     expect(src).not.toMatch(/verification level.{0,40}(high|medium|full|verified)/i);
+  });
+
+  it("renders a Refund row: settled markets are never refundable", () => {
+    const src = readFileSync("src/components/ResolutionReceipt.tsx", "utf8");
+    expect(src).toContain("Not available — market settled");
+    expect(src).toContain("A settled market can never be refunded");
+    expect(src).toContain("receipt.refund.escrowKnown");
   });
 
   it("is mounted on the market page under the settlement panel", () => {

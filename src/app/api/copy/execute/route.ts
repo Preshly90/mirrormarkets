@@ -19,6 +19,14 @@
  * operation-specific verifier: it must be the claimed swap, for this
  * market/side/direction, with exactly the accepted USDC input amount.
  *
+ * Verified output (Phase 2): the follower trade is stored with the ACTUAL
+ * on-chain output from the verifier (`verification.swap.outputMicro`) —
+ * never `expected_out_micro: null` and never the leader's price. A
+ * verification result without swap deltas fails closed before anything is
+ * written. Rows this path inserted before this fix are the only rows with
+ * a null output; they are NOT backfilled (no verified delta exists for
+ * them after the fact) — only new rows carry verified outputs.
+ *
  * The event update is conditional on the status the request saw; if no row
  * is updated, another request already consumed the event and this one
  * reports a conflict instead of a false success.
@@ -203,6 +211,21 @@ export async function POST(req: NextRequest) {
   if (!verification.ok) {
     return err(`Follower transaction verification failed: ${verification.error}`, 400);
   }
+  // The verifier returns the ACTUAL on-chain token deltas. A result without
+  // them cannot be recorded with a verified output — fail closed rather
+  // than inserting a row with expected_out_micro NULL (see the header).
+  const swap = verification.swap;
+  if (!swap) {
+    return err("Transaction verification did not return verified on-chain swap amounts; refusing to record.", 500);
+  }
+  if (swap.inputMicro !== executedAmountMicro) {
+    return err("Verified on-chain input amount does not match executedAmountMicro.", 500);
+  }
+  const actualOutMicro = swap.outputMicro;
+  // Realised price from the verified deltas (a copy is always a buy: the
+  // follower pays executedAmountMicro mUSDC for actualOutMicro tokens).
+  // The leader's price_bps is the leader's execution, not this trade's.
+  const priceBps = Math.round((executedAmountMicro / actualOutMicro) * 10_000);
 
   await ensureProfile(sb, followerWallet);
 
@@ -248,9 +271,9 @@ export async function POST(req: NextRequest) {
         side: leaderTrade.side,
         direction: leaderTrade.direction,
         amount_micro: executedAmountMicro,
-        expected_out_micro: null,
+        expected_out_micro: actualOutMicro,
         fee_micro: null,
-        price_bps: leaderTrade.price_bps,
+        price_bps: priceBps,
         status: "confirmed",
         slot: verification.slot ?? null,
         is_copy: true,

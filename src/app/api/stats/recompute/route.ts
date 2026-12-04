@@ -19,6 +19,14 @@
  * market that resolved in the trader's favour is worth its expected token
  * out × 1 mUSDC (claim value); buys on unresolved or lost markets return 0
  * until they are sold or claimed.
+ *
+ * Cross-side swaps (yesToNo/noToYes) are REBALANCING, not new stake:
+ * /api/trades/record records them but touches no position (migration 0007),
+ * so this route must agree — a cross-side swap is excluded from the metrics
+ * input entirely (no stake, no win/loss prediction, no trade count) and
+ * from the position rebuild below. Treating one as a "buy" would count its
+ * input outcome tokens as mUSDC stake and its output tokens as a fresh
+ * prediction on the input side — wrong units on both legs.
  */
 import type { NextRequest } from "next/server";
 import { PublicKey } from "@solana/web3.js";
@@ -85,20 +93,25 @@ export async function POST(req: NextRequest) {
     (marketRows ?? []).map((m) => [m.market_id, m.category as string]),
   );
 
-  const verified: VerifiedTrade[] = tradeRows.map((t) => {
-    const account = accountByMarket.get(t.market_id);
-    const winningSide = (account?.winningSide ?? 0) as 0 | 1 | 2;
-    const resolved = Boolean(account?.resolved) && winningSide !== 0;
-    const correct =
-      resolved &&
-      ((winningSide === 1 && t.side === "yes") || (winningSide === 2 && t.side === "no"));
-    const isSell = t.direction === "yesToUsdc" || t.direction === "noToUsdc";
-    const returnedMicro = isSell
-      ? (t.expected_out_micro ?? 0)
-      : correct
+  const verified: VerifiedTrade[] = tradeRows
+    // Cross-side swaps are rebalancing, not new stake and not a new
+    // prediction: exclude them from the metrics input entirely (see the
+    // header). Buys and sells pass through unchanged.
+    .filter((t) => t.direction !== "yesToNo" && t.direction !== "noToYes")
+    .map((t) => {
+      const account = accountByMarket.get(t.market_id);
+      const winningSide = (account?.winningSide ?? 0) as 0 | 1 | 2;
+      const resolved = Boolean(account?.resolved) && winningSide !== 0;
+      const correct =
+        resolved &&
+        ((winningSide === 1 && t.side === "yes") || (winningSide === 2 && t.side === "no"));
+      const isSell = t.direction === "yesToUsdc" || t.direction === "noToUsdc";
+      const returnedMicro = isSell
         ? (t.expected_out_micro ?? 0)
-        : 0;
-    return {
+        : correct
+          ? (t.expected_out_micro ?? 0)
+          : 0;
+      return {
       marketId: t.market_id,
       side: t.side,
       amountMicro: t.amount_micro,
@@ -151,6 +164,10 @@ export async function POST(req: NextRequest) {
   };
   const accByKey = new Map<string, PositionAcc>();
   for (const t of tradeRows) {
+    // Cross-side swaps touch no position (record agrees): skip before the
+    // accumulator is created, so a cross-side-only market leaves no
+    // zero-balance position row behind.
+    if (t.direction === "yesToNo" || t.direction === "noToYes") continue;
     const key = `${t.market_id}:${t.side}`;
     const acc = accByKey.get(key) ?? { yesBalance: 0, noBalance: 0, costBasis: 0, realizedPnl: 0 };
     const balance = t.side === "yes" ? acc.yesBalance : acc.noBalance;

@@ -19,7 +19,24 @@ Design + evidence: `../docs/ORACLE_SETTLEMENT_ARCHITECTURE.md` (§4 Path A).
   1.89.0)** — the Solana 3.0.14 install's own `cargo-build-sbf` uses
   v1.51 (Rust 1.84.1), which cannot parse the edition-2024 crates in
   the current anchor 1.0.x tree; always build with `anchor build`, not
-  raw `cargo build-sbf`. The Rust dependency tree is pinned in
+  raw `cargo build-sbf`. **BUT `anchor build` emits SBPF v0, which
+  devnet no longer accepts for deploys (SIMD-0500, see below) — for a
+  DEPLOYABLE build use Solana CLI 4.3.0:**
+  `agave-install init 4.3.0`, then from `anchor/`
+  `cargo-build-sbf build-sbf --arch v3` (with the 4.3.0 binaries first
+  on PATH), strip with `llvm-objcopy --strip-all`, and deploy with the
+  4.3.0 `solana program deploy --use-rpc`. Verify `e_flags` is `0x3`
+  (`readelf -h <so> | grep Flags`). `anchor build` is still the way to
+  regenerate the IDL (`target/idl/`, copied to
+  `src/lib/predict/mirrormarkets_settlement.json`) — it overwrites
+  `target/deploy/*.so` with the v0 build, so re-copy the v3 `.so` into
+  `target/deploy/` after any `anchor build`.
+- **SBPF v3 required (SIMD-0500, 2026-12-04).** Devnet rejects
+  deployments/upgrades of SBPF v0–v2 programs (`Detected sbpf_version
+  required by the executable which are not enabled`). The old v0 binary
+  keeps running but can never be redeployed. Live program is the v3
+  build, deployed 2026-12-04 (deploy txs in
+  `docs/ORACLE_SETTLEMENT_ARCHITECTURE.md` §12.11).
   `Cargo.lock` to pm-amm-era versions (anchor-lang **1.0.2**, anchor-spl
   **1.0.1**, solana-program 3.0.0, k256 0.13.4, sha2 0.10.9,
   solana-program 6.0.0 removed from the graph) — see "Lockfile" below.
@@ -39,12 +56,25 @@ Design + evidence: `../docs/ORACLE_SETTLEMENT_ARCHITECTURE.md` (§4 Path A).
 
 | Instruction | Who | Notes |
 |---|---|---|
-| `initialize_pause` | deployer (once) | Creates the global pause PDA; caller becomes `pause_authority`. |
-| `create_oracle_market` | creator (funds PDA) | CPIs `initialize_market` (PDA authority/payer) + stores the immutable config. No update instruction exists. |
-| `settle` | anyone | 10-step check sequence (§4.5) + CPI `resolve_market`, atomic. |
-| `settle_timeout_fallback` | anyone | After `end_ts + settle_timeout_secs`; uses the current push-oracle observation only if it predates expiry; records `fallback: true`. |
+| `initialize_pause` | predetermined authority (builder wallet `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` — confirmed on-chain) | Creates the global pause PDA; any other signer is rejected (§2.3). |
+| `rotate_pause_authority` | current pause authority | Hands over to a new key (mainnet target: multisig); old authority loses access immediately; emits `PauseAuthorityRotated`. |
+| `initialize_global_config` | pause authority (once) | Creates `SettlementConfig`: verification policy, fallback age, allowlist, approved mint, adjudicator/window/bond. Devnet: `require_full=false`, min 5 signatures; mainnet MUST use `require_full=true`. |
+| `update_global_config` / `add_allowed_feed` / `remove_allowed_feed` | pause authority | Policy + allowlist admin (allowlist itself is not changed by `update_global_config`). |
+| `create_oracle_market` | creator (funds PDA + refund escrow) | CPIs `initialize_market` (PDA authority/payer) + stores the immutable config. Feed must be allowlisted with the canonical symbol; collateral must be the approved mint (6dp). `refund_escrow_amount` (0 = no refund escrow) funds the §4.2 escrow. No update instruction exists. |
+| `settle` | anyone | 10-step check sequence (§4.5) + CPI `resolve_market`, atomic. Enforces the §2.1 verification policy and the §2.2 boundary-observation rule (first post-expiry update only); blocked while a dispute is Active or Upheld. |
+| `settle_timeout_fallback` | anyone | After `end_ts + settle_timeout_secs`; uses the current push-oracle observation only if it predates expiry AND is within `max_fallback_age_secs` of expiry; records `fallback: true`. |
+| `challenge_dispute` | anyone (posts the bond) | Pre-settlement only; bond in mUSDC to the dispute PDA; evidence hash + URI stored. Blocks ordinary settlement while Active. |
+| `resolve_dispute` | adjudicator key only | Upheld → bond to challenger + refund opens (settlement stays blocked); Rejected → bond to creator + settlement unblocks. Must decide inside the challenge window. |
+| `expire_dispute` | anyone (after the deadline) | Bond returns to the challenger; settlement unblocks. |
+| `claim_refund` | token holder | §4.2 pro-rata refund from the creator-funded escrow for never-settled markets (dispute upheld, or timeout passed); burns the claimant's YES+NO tokens; claim-once per wallet. |
 | `claim_creator_fees` | creator only | Sweeps the PDA's creator-fee ATA. Never blocked by pause. |
 | `set_paused` | pause authority only | Blocks create/settle/fallback; never blocks claims/redemption. |
+
+Pause scope (exact): paused blocks `create_oracle_market`, `settle`,
+`settle_timeout_fallback` only. It does NOT block `claim_creator_fees`,
+`challenge_dispute`, `resolve_dispute`, `expire_dispute`,
+`claim_refund`, `rotate_pause_authority`, global-config admin, or any
+pm-AMM-side instruction. A pause must never trap user funds.
 
 Deviations from the architecture report (verified while building):
 - `PriceFeedMessage` in receiver-sdk 2.0.0 carries **no** `prev_price` /
@@ -116,8 +146,18 @@ field 'rentEpoch'`). `scripts/gen_price_accounts.py` writes this schema.
 
 The suite covers report §9 cases 1–14 plus config immutability (IDL has
 no update entrypoint), creator-fee accrual + restricted sweep, pause
-semantics, and CPI-failure atomicity. It takes ~7 minutes: pm-AMM
+semantics, and CPI-failure atomicity. Phase 2 adds: verification levels
+(Full / Partial(5) accepted, Partial(1) rejected), window-edge /
+non-boundary observations, extreme configs, wrong symbol/feed/mint/
+decimals, pause rotation (old authority loses access), dispute
+challenge/reject/expire, and refund one-sided/paired/repeat/
+insufficient/upheld paths. It takes ~7 minutes: pm-AMM
 requires `end_ts > now + 300`, so the markets expire on the wall clock.
+
+The suite loads the builder keypair from `../../.env.local`
+(`BUILDER_WALLET_SECRET`) — `initialize_pause` is restricted to the
+predetermined builder authority, and `initialize_global_config` must be
+signed by the pause authority, so the tests cannot run without it.
 
 Rust unit tests (no validator needed):
 
@@ -161,8 +201,15 @@ sandbox's networking.
 anchor build
 solana program deploy --url devnet target/deploy/mirrormarkets_settlement.so \
   --program-id target/deploy/mirrormarkets_settlement-keypair.json
-# then call initialize_pause once (deployer becomes pause_authority;
-# rotate to a multisig before any mainnet use).
+# then call initialize_pause once (predetermined authority = builder
+# wallet ONLY — any other signer is rejected) and initialize_global_config
+# once (pause authority; devnet: require_full=false, min_partial_signatures=5,
+# max_fallback_age_secs=86400, approved mint mUSDC, adjudicator = builder
+# wallet placeholder, challenge_window_secs=604800, dispute_bond_amount=
+# 5_000_000, feeds SOL/BTC/ETH). Until initialize_global_config runs, every
+# create/settle/fallback fails (missing global config account).
+# Mainnet (later, separate deployment): initialize with require_full=true
+# and rotate the pause authority + adjudicator to their Mainnet values first.
 ```
 
 Do **not** claim oracle settlement is operational until a real settlement

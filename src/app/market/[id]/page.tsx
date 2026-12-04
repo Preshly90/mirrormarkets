@@ -185,6 +185,7 @@ export default function MarketDetailPage({
               row={oracle.row}
               chainConfig={oracle.chainConfig}
               chainError={oracle.chainError}
+              walletPublicKey={publicKey}
             />
             <ResolutionReceipt
               config={oracle.chainConfig}

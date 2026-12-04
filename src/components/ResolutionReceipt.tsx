@@ -125,6 +125,19 @@ export function ResolutionReceipt({
           </dd>
         </div>
         <div>
+          <dt className="text-slate-500">Refund</dt>
+          <dd className="mt-0.5 font-semibold text-slate-100">
+            Not available — market settled
+          </dd>
+          <dd className="mt-0.5 text-xs text-slate-400">
+            A settled market can never be refunded; payouts are final. The
+            refund path is only for markets that never settle.
+            {receipt.refund.escrowKnown
+              ? ` Refund escrow balance at receipt time: ${receipt.refund.escrowBalanceMicro} mUSDC micro-units (never payable on this market).`
+              : " Escrow balance was not read for this receipt."}
+          </dd>
+        </div>
+        <div>
           <dt className="text-slate-500">Settlement transaction</dt>
           <dd className="mt-0.5 font-semibold text-slate-100">
             {receipt.settlement.signature ? (

@@ -8,11 +8,17 @@ import {
   PYTH_FEEDS,
   PYTH_RECEIVER_PROGRAM_ID,
   WORMHOLE_PROGRAM_ID,
+  computeRefundShareMicro,
   confPct,
   confWithinLimit,
   createOracleMarket,
+  decodeDisputeAccount,
   decodeOracleConfigAccount,
+  decodeSettlementConfigAccount,
+  defaultAllowlistFeeds,
+  disputePda,
   feedAccountForFeed,
+  feedIdToBytes,
   fetchHermesPriceUpdate,
   fromTarget6dp,
   getGuardianSetPda,
@@ -26,8 +32,12 @@ import {
   normalizePriceTo6dp,
   oracleConfigPda,
   outcomeForPrice,
+  outcomeForRawPrice,
   parsePriceUpdateV2,
+  refundClaimPda,
+  refundEscrowPda,
   resolveOracleConfigInput,
+  settlementConfigPda,
   settlementPausePda,
   shortFeedId,
   toTarget6dp,
@@ -528,5 +538,182 @@ describe("decodeOracleConfigAccount", () => {
     expect(() =>
       decodeOracleConfigAccount(raw as unknown as Record<string, unknown>),
     ).toThrow(RangeError);
+  });
+});
+
+describe("Phase 2 — exact price comparison (§5.2, no truncation)", () => {
+  it("a price a fraction above the target is Above (truncation would flip it)", () => {
+    // $72.31000001 at expo -8 vs $72.31 target at expo -6.
+    expect(
+      outcomeForRawPrice("above", BigInt("7231000001"), -8, BigInt(72_310_000)),
+    ).toBe("yes");
+    expect(
+      outcomeForRawPrice("above", BigInt("7231000000"), -8, BigInt(72_310_000)),
+    ).toBe("no");
+    expect(
+      outcomeForRawPrice("at_or_above", BigInt("7231000000"), -8, BigInt(72_310_000)),
+    ).toBe("yes");
+    // The truncating path would have called the first case equal:
+    expect(normalizePriceTo6dp(BigInt("7231000001"), -8)).toBe(BigInt(72_310_000));
+  });
+
+  it("upscaling direction and Below agree with outcomeForPrice", () => {
+    expect(
+      outcomeForRawPrice("below", BigInt("7230999999"), -8, BigInt(72_310_000)),
+    ).toBe("yes");
+    expect(
+      outcomeForRawPrice("at_or_below", BigInt("7231000000"), -8, BigInt(72_310_000)),
+    ).toBe("yes");
+  });
+});
+
+describe("Phase 2 — refund share math (§4.2)", () => {
+  it("pro-rata, rounded down, capped at the escrow balance", () => {
+    expect(computeRefundShareMicro(BigInt(10), BigInt(10_000_000), BigInt(100))).toBe(
+      BigInt(1_000_000),
+    );
+    // Paired holder (20 tokens) gets double the one-sided (10) share.
+    expect(computeRefundShareMicro(BigInt(20), BigInt(10_000_000), BigInt(100))).toBe(
+      BigInt(2_000_000),
+    );
+    // Insufficient escrow caps the payout at what remains.
+    expect(computeRefundShareMicro(BigInt(100), BigInt(1_000_000), BigInt(100))).toBe(
+      BigInt(1_000_000),
+    );
+    expect(computeRefundShareMicro(BigInt(10), BigInt(0), BigInt(100))).toBe(BigInt(0));
+    expect(computeRefundShareMicro(BigInt(0), BigInt(10_000_000), BigInt(100))).toBe(
+      BigInt(0),
+    );
+    expect(computeRefundShareMicro(BigInt(10), BigInt(10_000_000), BigInt(0))).toBe(
+      BigInt(0),
+    );
+  });
+});
+
+describe("Phase 2 — creation bounds (§5.2) and escrow validation", () => {
+  it("rejects an observation window above the 7-day maximum", () => {
+    expect(
+      validateOracleConfig(validInput({ observationWindowSecs: 604801 })).join(" "),
+    ).toMatch(/Observation window/);
+    expect(validateOracleConfig(validInput({ observationWindowSecs: 604800 }))).toEqual(
+      [],
+    );
+  });
+
+  it("rejects max staleness above the 1-day maximum", () => {
+    expect(validateOracleConfig(validInput({ maxStalenessSecs: 86401 })).join(" ")).toMatch(
+      /Max staleness/,
+    );
+    expect(validateOracleConfig(validInput({ maxStalenessSecs: 86400 }))).toEqual([]);
+  });
+
+  it("rejects a negative refund escrow amount; 0 is valid (no escrow)", () => {
+    expect(
+      validateOracleConfig(validInput({ refundEscrowAmountMicro: -1 })).join(" "),
+    ).toMatch(/Refund escrow/);
+    expect(validateOracleConfig(validInput({ refundEscrowAmountMicro: 0 }))).toEqual([]);
+    expect(
+      resolveOracleConfigInput(validInput({ refundEscrowAmountMicro: 10_000_000 }))
+        .refundEscrowAmountMicro,
+    ).toBe(10_000_000);
+  });
+});
+
+describe("Phase 2 — new PDA derivations", () => {
+  const marketPda = new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+  const claimant = new PublicKey("11111111111111111111111111111111");
+  const programId = getSettlementProgramId();
+
+  it("settlementConfigPda uses seeds ['settlement_config']", () => {
+    const [pda, bump] = settlementConfigPda();
+    const [expected, expectedBump] = PublicKey.findProgramAddressSync(
+      [Buffer.from("settlement_config")],
+      programId,
+    );
+    expect(pda.equals(expected)).toBe(true);
+    expect(bump).toBe(expectedBump);
+  });
+
+  it("disputePda uses seeds ['dispute', market_pda]", () => {
+    const [pda] = disputePda(marketPda);
+    const [expected] = PublicKey.findProgramAddressSync(
+      [Buffer.from("dispute"), marketPda.toBuffer()],
+      programId,
+    );
+    expect(pda.equals(expected)).toBe(true);
+  });
+
+  it("refundEscrowPda / refundClaimPda use their documented seeds", () => {
+    const [escrow] = refundEscrowPda(marketPda);
+    const [expectedEscrow] = PublicKey.findProgramAddressSync(
+      [Buffer.from("refund_escrow"), marketPda.toBuffer()],
+      programId,
+    );
+    expect(escrow.equals(expectedEscrow)).toBe(true);
+    const [claim] = refundClaimPda(marketPda, claimant);
+    const [expectedClaim] = PublicKey.findProgramAddressSync(
+      [Buffer.from("refund_claim"), marketPda.toBuffer(), claimant.toBuffer()],
+      programId,
+    );
+    expect(claim.equals(expectedClaim)).toBe(true);
+    // Different claimants get different claim PDAs.
+    expect(
+      refundClaimPda(
+        marketPda,
+        new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
+      )[0].equals(claim),
+    ).toBe(false);
+  });
+});
+
+describe("Phase 2 — decoders (global config + dispute)", () => {
+  it("decodeSettlementConfigAccount maps the allowlist and policy", () => {
+    const solFeed = Array.from(Buffer.from(PYTH_FEEDS.SOL.feedId.replace(/^0x/, ""), "hex"));
+    const feedIds = [solFeed, Array(32).fill(0)];
+    const symbols = [Array.from(Buffer.from("SOL\0\0\0\0\0\0\0\0\0\0\0\0\0")), Array(16).fill(0)];
+    const raw = {
+      require_full: false,
+      min_partial_signatures: 5,
+      max_fallback_age_secs: new BN(86400),
+      approved_collateral_mint: new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"),
+      adjudicator: new PublicKey("FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ"),
+      challenge_window_secs: new BN(604800),
+      dispute_bond_amount: new BN(5_000_000),
+      feed_count: 1,
+      feed_ids: feedIds,
+      asset_symbols: symbols,
+    };
+    const cfg = decodeSettlementConfigAccount(raw as unknown as Record<string, unknown>);
+    expect(cfg.requireFull).toBe(false);
+    expect(cfg.minPartialSignatures).toBe(5);
+    expect(cfg.feeds).toEqual([{ feedId: PYTH_FEEDS.SOL.feedId, assetSymbol: "SOL" }]);
+    expect(cfg.disputeBondAmount).toBe(BigInt(5_000_000));
+  });
+
+  it("decodeDisputeAccount maps status variants and evidence", () => {
+    const raw = {
+      market_id: new BN(1001),
+      market_pda: new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"),
+      challenger: new PublicKey("11111111111111111111111111111111"),
+      bond_amount: new BN(5_000_000),
+      evidence_hash: Array.from(createHash("sha256").update("evidence").digest()),
+      evidence_uri: "ipfs://QmTest",
+      created_ts: new BN(1_765_000_000),
+      deadline_ts: new BN(1_765_604_800),
+      status: { active: {} },
+      resolution_ts: new BN(0),
+    };
+    const d = decodeDisputeAccount(raw as unknown as Record<string, unknown>);
+    expect(d.status).toBe("active");
+    expect(d.evidenceUri).toBe("ipfs://QmTest");
+    expect(d.evidenceHash).toBe(createHash("sha256").update("evidence").digest("hex"));
+  });
+
+  it("defaultAllowlistFeeds covers SOL/BTC/ETH with canonical symbols", () => {
+    const feeds = defaultAllowlistFeeds();
+    expect(feeds.map((f) => f.assetSymbol).sort()).toEqual(["BTC", "ETH", "SOL"]);
+    expect(feeds.find((f) => f.assetSymbol === "SOL")?.feedId).toEqual(
+      feedIdToBytes(PYTH_FEEDS.SOL.feedId),
+    );
   });
 });

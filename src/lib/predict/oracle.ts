@@ -1,11 +1,20 @@
 /**
  * Oracle settlement SDK — client side of the mirrormarkets_settlement wrapper.
  *
- * Devnet + mock USDC only. Oracle settlement is a STRETCH TRACK: the wrapper
- * program is NOT deployed on devnet yet (checked 2026-12-02 ~05:30 WAT), so
- * nothing here may be presented as operational. Program id (from the
- * keypair + declare_id! + Anchor.toml, all three agree):
+ * Devnet + mock USDC only. Program id (from the keypair + declare_id! +
+ * Anchor.toml, all three agree):
  *   CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM
+ *
+ * Deployment status: the program IS deployed on devnet (executable) and
+ * two oracle markets settled live on 2026-12-02. The Phase 2 build in this
+ * repo (global policy, dispute lifecycle, refund escrow, allowlist) is NOT
+ * yet deployed: after the coordinator deploys it, two one-time setup calls
+ * are required before any new create/settle works — `initialize_pause`
+ * (predetermined authority = builder wallet) and
+ * `initialize_global_config` (pause authority; devnet policy
+ * require_full=false, min_partial_signatures=5; MAINNET MUST use
+ * require_full=true). Use isSettlementProgramDeployed() for the live
+ * check — never assume deployment from the id alone.
  *
  * What is real and tested in this file (no program needed):
  *  - config validation (mirrors the program's own checks in
@@ -15,13 +24,17 @@
  *  - PDA derivation for the three wrapper seeds
  *  - Hermes pull-update fetch, which fails loudly without PYTH_API_KEY
  *
- * What is verified against the GENERATED IDL (oracle-idl.ts now imports
- * anchor/target/idl/mirrormarkets_settlement.json) but not yet against a
- * deployed program:
+ * What is verified against the GENERATED IDL (oracle-idl.ts imports
+ * anchor/target/idl/mirrormarkets_settlement.json) and against the
+ * Phase 1 program deployed on devnet:
  *  - createOracleMarket / settleOracleMarket instruction building. Account
  *    lists, argument order and discriminators come from the generated IDL.
- *    Re-verify before the first real transaction. create/settle refuse to
- *    run while the program is not deployed on devnet (live RPC check).
+ *    The Phase 2 instruction set (global config, dispute, refund,
+ *    allowlist, rotation) is built from the same generated IDL but has
+ *    NOT yet been exercised against a deployed Phase 2 program — the
+ *    coordinator deploys + verifies it before any real transaction.
+ *    create/settle refuse to run while the program is not deployed on
+ *    devnet (live RPC check).
  *
  * Security: settlement data is NEVER accepted from a client request. The sync
  * route (oracle-sync.ts) only upserts what it reads from chain state. The
@@ -34,7 +47,7 @@
  * SettlementEvent, never from the config account. decodeOracleConfigAccount
  * therefore maps an all-zero signature to null.
  */
-import { BN, Program, type AnchorProvider, type Idl } from "@anchor-lang/core";
+import { AnchorProvider, BN, Program, type Idl } from "@anchor-lang/core";
 import {
   ComputeBudgetProgram,
   Connection,
@@ -47,6 +60,8 @@ import {
 } from "@solana/web3.js";
 import {
   TOKEN_PROGRAM_ID,
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  getAssociatedTokenAddressSync,
 } from "@solana/spl-token";
 import bs58 from "bs58";
 import { HermesClient } from "@pythnetwork/hermes-client";
@@ -146,6 +161,14 @@ export function getVaaGuardianSetIndex(vaa: Buffer): number {
 /**
  * Keep only the first n (default 5) guardian signatures in a VAA — the
  * partially-verified post path (SDK vaa.cjs, DEFAULT_REDUCED_GUARDIAN_SET_SIZE).
+ *
+ * DEVNET-PARTIAL ONLY (§2.1): a trimmed VAA posts as
+ * VerificationLevel::Partial{n}, which the program accepts ONLY when the
+ * global policy permits partial verification (devnet: require_full=false,
+ * min_partial_signatures=5). The default settlement path posts the FULL
+ * VAA (see buildPostPriceUpdateInstructions with fullVerification=true)
+ * and never calls this. Do not use a trimmed VAA for a Mainnet settlement
+ * — the program rejects it under require_full=true.
  */
 export function trimVaaSignatures(vaa: Buffer, n = 5): Buffer {
   const VAA_SIGNATURE_SIZE = 66;
@@ -259,7 +282,25 @@ export const ORACLE_DEFAULTS = {
   maxConfBps: 200,
   settleTimeoutSecs: 604800, // 7 days
   observationPolicy: "at_expiry" as const,
+  /** §2.2 / §5.2 explicit maximums enforced at creation (program-side). */
+  maxObservationWindowSecs: 604800, // 7 days
+  maxMaxStalenessSecs: 86400, // 1 day
+  maxFallbackAgeSecs: 604800, // 7 days
+  /** §2.1 devnet policy: Partial allowed with >= 5 guardian signatures. */
+  minPartialSignatures: 5,
+  /** §2.2 fallback age default: observations older than 1 day before
+   *  expiry cannot settle via the fallback path. */
+  defaultMaxFallbackAgeSecs: 86400,
+  /** §4.1 dispute defaults: 7-day adjudication window, 5 mUSDC bond. */
+  defaultChallengeWindowSecs: 604800,
+  defaultDisputeBondMicro: 5_000_000,
+  /** §4.1 evidence URI cap (bytes). */
+  maxEvidenceUriLen: 128,
 } as const;
+
+/** Predetermined pause authority (§2.3) — confirmed on-chain 2026-12-04:
+ *  the SettlementPause account's pause_authority is the builder wallet. */
+export const PREDETERMINED_PAUSE_AUTHORITY = "FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ";
 
 export type OracleOperator = "above" | "at_or_above" | "below" | "at_or_below";
 export type ObservationPolicy = "at_expiry" | "at_settlement";
@@ -289,6 +330,13 @@ export interface OracleMarketConfigInput {
   maxStalenessSecs?: number;
   maxConfBps?: number;
   settleTimeoutSecs?: number;
+  /**
+   * §4.2 creator-funded refund escrow, in mUSDC micro-units (6dp).
+   * 0 (default) = NO refund escrow for this market: no refund can ever
+   * be paid on it. Fund it only if a refund should be possible when the
+   * market never settles (dispute upheld, or timeout passed).
+   */
+  refundEscrowAmountMicro?: number;
 }
 
 /** An OracleMarketConfig as read from chain (via the program account fetch). */
@@ -382,6 +430,64 @@ export function outcomeForPrice(
   }
 }
 
+/**
+ * §5.2 exact outcome for a RAW Pyth price — the settlement path's
+ * comparison, mirrored in bigint (no truncation, no rounding). Compares
+ * `priceRaw * 10^expo` against `target6dp * 10^targetExpo` by
+ * cross-scaling, exactly like the program's `compare_price_exact`.
+ * Use this (not normalizePriceTo6dp + outcomeForPrice) whenever an
+ * outcome decision is on the line: normalizePriceTo6dp truncates toward
+ * zero when downscaling, so a price a fraction above the target would
+ * read as exactly equal and flip an `Above` outcome to NO.
+ */
+export function outcomeForRawPrice(
+  operator: OracleOperator,
+  priceRaw: bigint,
+  expo: number,
+  target6dp: bigint,
+  targetExpo = ORACLE_DEFAULTS.targetExpo,
+): OracleOutcome {
+  if (priceRaw <= BigInt(0)) return "no";
+  const shift = expo - targetExpo;
+  let lhs: bigint;
+  let rhs: bigint;
+  if (shift >= 0) {
+    lhs = priceRaw * BigInt(10) ** BigInt(shift);
+    rhs = target6dp;
+  } else {
+    lhs = priceRaw;
+    rhs = target6dp * BigInt(10) ** BigInt(-shift);
+  }
+  switch (operator) {
+    case "above":
+      return lhs > rhs ? "yes" : "no";
+    case "at_or_above":
+      return lhs >= rhs ? "yes" : "no";
+    case "below":
+      return lhs < rhs ? "yes" : "no";
+    case "at_or_below":
+      return lhs <= rhs ? "yes" : "no";
+  }
+}
+
+/**
+ * §4.2 pro-rata refund share, mirroring the program's
+ * `compute_refund_share` exactly (u128 math, rounded down, capped at the
+ * escrow balance). Display/estimate only — the chain computes the payout
+ * at claim time from live balances and supplies.
+ */
+export function computeRefundShareMicro(
+  tokens: bigint,
+  escrowBalanceMicro: bigint,
+  totalOutstanding: bigint,
+): bigint {
+  if (tokens <= BigInt(0) || escrowBalanceMicro <= BigInt(0) || totalOutstanding <= BigInt(0)) {
+    return BigInt(0);
+  }
+  const share = (tokens * escrowBalanceMicro) / totalOutstanding;
+  return share > escrowBalanceMicro ? escrowBalanceMicro : share;
+}
+
 /** u128 check from §4.5 step 6: conf * 10_000 <= price * max_conf_bps. */
 export function confWithinLimit(
   confRaw: bigint,
@@ -428,14 +534,23 @@ export function validateOracleConfig(
   const staleness = input.maxStalenessSecs ?? ORACLE_DEFAULTS.maxStalenessSecs;
   const confBps = input.maxConfBps ?? ORACLE_DEFAULTS.maxConfBps;
   const timeout = input.settleTimeoutSecs ?? ORACLE_DEFAULTS.settleTimeoutSecs;
-  if (!Number.isInteger(windowSecs) || windowSecs <= 0)
-    errors.push("Observation window must be a positive number of seconds.");
-  if (!Number.isInteger(staleness) || staleness <= 0)
-    errors.push("Max staleness must be a positive number of seconds.");
+  if (!Number.isInteger(windowSecs) || windowSecs <= 0 || windowSecs > ORACLE_DEFAULTS.maxObservationWindowSecs)
+    errors.push(
+      `Observation window must be between 1 and ${ORACLE_DEFAULTS.maxObservationWindowSecs} seconds.`,
+    );
+  if (!Number.isInteger(staleness) || staleness <= 0 || staleness > ORACLE_DEFAULTS.maxMaxStalenessSecs)
+    errors.push(
+      `Max staleness must be between 1 and ${ORACLE_DEFAULTS.maxMaxStalenessSecs} seconds.`,
+    );
   if (!Number.isInteger(confBps) || confBps < 1 || confBps > 10_000)
     errors.push("Max confidence must be between 1 and 10,000 basis points.");
   if (!Number.isInteger(timeout) || timeout < 1 || timeout > 365 * 24 * 3600)
     errors.push("Settle timeout must be between 1 second and 1 year.");
+  if (
+    input.refundEscrowAmountMicro !== undefined &&
+    (!Number.isInteger(input.refundEscrowAmountMicro) || input.refundEscrowAmountMicro < 0)
+  )
+    errors.push("Refund escrow amount must be a non-negative integer number of mUSDC micro-units.");
   if (input.observationPolicy && !["at_expiry", "at_settlement"].includes(input.observationPolicy))
     errors.push(`Invalid observation policy: ${input.observationPolicy}.`);
   return errors;
@@ -454,6 +569,7 @@ export function resolveOracleConfigInput(
   maxStalenessSecs: number;
   maxConfBps: number;
   settleTimeoutSecs: number;
+  refundEscrowAmountMicro: number;
 } {
   return {
     feed: PYTH_FEEDS[input.asset],
@@ -465,6 +581,7 @@ export function resolveOracleConfigInput(
     maxStalenessSecs: input.maxStalenessSecs ?? ORACLE_DEFAULTS.maxStalenessSecs,
     maxConfBps: input.maxConfBps ?? ORACLE_DEFAULTS.maxConfBps,
     settleTimeoutSecs: input.settleTimeoutSecs ?? ORACLE_DEFAULTS.settleTimeoutSecs,
+    refundEscrowAmountMicro: input.refundEscrowAmountMicro ?? 0,
   };
 }
 
@@ -496,6 +613,43 @@ export function marketAuthorityPda(marketId: number | bigint): [PublicKey, numbe
 export function settlementPausePda(): [PublicKey, number] {
   return PublicKey.findProgramAddressSync(
     [Buffer.from("settlement_pause")],
+    getSettlementProgramId(),
+  );
+}
+
+/** SettlementConfig PDA — seeds ["settlement_config"] (§2.1/§4.3 policy). */
+export function settlementConfigPda(): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("settlement_config")],
+    getSettlementProgramId(),
+  );
+}
+
+/** MarketDispute PDA — seeds ["dispute", market_pda] (§4.1). */
+export function disputePda(marketPda: PublicKey): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("dispute"), marketPda.toBuffer()],
+    getSettlementProgramId(),
+  );
+}
+
+/** Refund-escrow PDA — seeds ["refund_escrow", market_pda] (§4.2).
+ *  Owns the market's refund escrow ATA. */
+export function refundEscrowPda(marketPda: PublicKey): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("refund_escrow"), marketPda.toBuffer()],
+    getSettlementProgramId(),
+  );
+}
+
+/** RefundClaim PDA — seeds ["refund_claim", market_pda, claimant] (§4.2,
+ *  claim-once record). */
+export function refundClaimPda(
+  marketPda: PublicKey,
+  claimant: PublicKey,
+): [PublicKey, number] {
+  return PublicKey.findProgramAddressSync(
+    [Buffer.from("refund_claim"), marketPda.toBuffer(), claimant.toBuffer()],
     getSettlementProgramId(),
   );
 }
@@ -774,8 +928,9 @@ export async function fetchHermesPriceUpdate(
 // ---- instruction building (STUB — see header) ------------------------------
 
 /** Accounts the wrapper's create_oracle_market needs, in the program's
- *  declared order (instructions/create.rs). The pause_config must already
- *  exist (initialize_pause, run once at deploy). */
+ *  declared order (instructions/create.rs). The pause_config and
+ *  global_config must already exist (initialize_pause + 
+ *  initialize_global_config, run once at deploy). */
 function createAccounts(
   creator: PublicKey,
   marketId: number,
@@ -787,6 +942,8 @@ function createAccounts(
   const [authorityPda] = marketAuthorityPda(marketId);
   const [configPda] = oracleConfigPda(marketPda);
   const [pausePda] = settlementPausePda();
+  const [globalConfigPda] = settlementConfigPda();
+  const [refundEscrow] = refundEscrowPda(marketPda);
   return {
     creator,
     marketAuthority: authorityPda,
@@ -798,11 +955,16 @@ function createAccounts(
     noMetadata: deriveMetadataPda(noMint),
     oracleConfig: configPda,
     pauseConfig: pausePda,
+    globalConfig: globalConfigPda,
+    refundEscrow,
+    refundEscrowAta: getAssociatedTokenAddressSync(MUSDC_MINT, refundEscrow, true),
+    creatorFundingAta: getAssociatedTokenAddressSync(MUSDC_MINT, creator),
     collateralMint: MUSDC_MINT,
     pmAmmProgram: PM_AMM_PROGRAM_ID,
     tokenMetadataProgram: TOKEN_METADATA_PROGRAM_ID,
     systemProgram: SystemProgram.programId,
     tokenProgram: TOKEN_PROGRAM_ID,
+    associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
     rent: SYSVAR_RENT_PUBKEY,
   };
 }
@@ -846,7 +1008,8 @@ export async function createOracleMarket(
   // Argument order is the program's (lib.rs): market_id, end_ts, name,
   // initial_price_bps, pyth_feed_id, asset_symbol, operator, target_price,
   // target_expo, observation_policy, observation_window_secs,
-  // max_staleness_secs, max_conf_bps, settle_timeout_secs.
+  // max_staleness_secs, max_conf_bps, settle_timeout_secs,
+  // refund_escrow_amount.
   const ix = await program.methods
     .createOracleMarket(
       new BN(marketId),
@@ -863,10 +1026,17 @@ export async function createOracleMarket(
       new BN(resolved.maxStalenessSecs),
       resolved.maxConfBps,
       new BN(resolved.settleTimeoutSecs),
+      new BN(resolved.refundEscrowAmountMicro),
     )
     .accounts(createAccounts(creator, marketId, marketPda, yesMint, noMint, vault))
     .instruction();
-  const tx = new Transaction().add(ix);
+  const tx = new Transaction();
+  // Phase 2 create exceeds the default 200k CU budget: it CPIs into the
+  // pm-AMM initialize (market + YES/NO mints + Metaplex metadata) and
+  // creates + funds the refund-escrow ATA. 600k leaves headroom; the
+  // limit costs nothing extra on devnet (no priority fee set).
+  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 600_000 }));
+  tx.add(ix);
   const signature = await provider.sendAndConfirm(tx);
   const [configPda] = oracleConfigPda(marketPda);
   const [authorityPda] = marketAuthorityPda(marketId);
@@ -901,13 +1071,24 @@ export interface SettleOracleMarketResult {
  * Post a Hermes accumulator update to the Pyth receiver program, the way the
  * receiver SDK's buildPostPriceUpdateAtomicInstructions does: one
  * postUpdateAtomic per price update (fresh ephemeral price-update account,
- * trimmed VAA, random treasury) plus a reclaimRent close instruction.
+ * VAA, random treasury) plus a reclaimRent close instruction.
  * Reimplemented here because the SDK's main entry point cannot load in this
  * environment (see the import note at the top of this file).
+ *
+ * §2.1 — `fullVerification` (default true): posts the FULL VAA, so the
+ * receiver writes VerificationLevel::Full and the settlement program
+ * accepts it under any policy (including Mainnet require_full=true).
+ * A full VAA + settle does not fit in one 1232-byte transaction, so the
+ * full path is TWO transactions (post in tx 1, settle in tx 2 reading
+ * the posted account) — see settleOracleMarket. Pass
+ * `fullVerification: false` ONLY for the explicitly-labelled
+ * devnet-partial path (trimmed to 5 signatures, Partial{5}); the program
+ * rejects it wherever the policy requires Full.
  */
 async function buildPostPriceUpdateInstructions(
   provider: AnchorProvider,
   priceUpdateDataBase64: string,
+  opts: { fullVerification?: boolean } = {},
 ): Promise<{
   postInstructions: TransactionInstruction[];
   closeInstructions: TransactionInstruction[];
@@ -926,7 +1107,10 @@ async function buildPostPriceUpdateInstructions(
     Buffer.from(priceUpdateDataBase64, "base64"),
   );
   const guardianSetIndex = getVaaGuardianSetIndex(accumulatorUpdateData.vaa);
-  const trimmedVaa = trimVaaSignatures(accumulatorUpdateData.vaa);
+  const fullVerification = opts.fullVerification !== false;
+  const vaa = fullVerification
+    ? accumulatorUpdateData.vaa
+    : trimVaaSignatures(accumulatorUpdateData.vaa);
   const treasuryId = getRandomTreasuryId();
   const postInstructions: TransactionInstruction[] = [];
   const closeInstructions: TransactionInstruction[] = [];
@@ -939,7 +1123,7 @@ async function buildPostPriceUpdateInstructions(
       .postUpdateAtomic({
         merklePriceUpdate: update,
         treasuryId,
-        vaa: trimmedVaa,
+        vaa,
       })
       .accounts({
         config: getReceiverConfigPda(),
@@ -968,12 +1152,97 @@ async function buildPostPriceUpdateInstructions(
 }
 
 /**
- * Build the settle transaction: [receiver postUpdateAtomic (Hermes VAA)]
- * + [wrapper settle] (+ [reclaimRent closes]). The VAA is posted in the
- * SAME transaction the wrapper reads, so the price account is fresh and
- * receiver-verified (§4.5). Requires the program to be deployed.
+ * Fetch the BOUNDARY price update for an AtExpiry market (§2.2): the
+ * first observation published at or after `endTs` — the unique
+ * observation the program accepts (its predecessor predates expiry).
+ * Hermes keeps historical updates; asking for the update at the expiry
+ * timestamp selects it. For AtSettlement markets use
+ * fetchHermesPriceUpdate without a publish time (latest update).
  */
-export async function buildSettleTransaction(
+export async function fetchBoundaryPriceUpdate(
+  feedIdHex: string,
+  endTs: number,
+  opts: { apiKey?: string } = {},
+): Promise<HermesPriceUpdate> {
+  return fetchHermesPriceUpdate(feedIdHex, { publishTime: endTs, apiKey: opts.apiKey });
+}
+
+/** Build the settle-only transaction: [wrapper settle] (+ [reclaimRent
+ *  closes]). The price-update account must already exist on-chain (posted
+ *  by a prior transaction — the full-VAA path). The ephemeral keypair that
+ *  created the price-update account signs this transaction too (it pays
+ *  for the close). */
+export async function buildSettleOnlyTransaction(
+  provider: AnchorProvider,
+  input: SettleOracleMarketInput,
+  priceUpdateAccount: PublicKey,
+  opts: {
+    ephemeralSigners?: Keypair[];
+    closeInstructions?: TransactionInstruction[];
+  } = {},
+): Promise<{
+  transaction: Transaction;
+  ephemeralSigners: Keypair[];
+  priceUpdateAccount: PublicKey;
+}> {
+  await requireSettlementProgramDeployed(provider.connection);
+  const program = getSettlementProgram(provider);
+  const [configPda] = oracleConfigPda(input.marketPda);
+  const [authorityPda] = marketAuthorityPda(input.marketId);
+  const [pausePda] = settlementPausePda();
+  const [globalConfigPda] = settlementConfigPda();
+  const [disputePdaAddr] = disputePda(input.marketPda);
+  const settleIx = await program.methods
+    .settle()
+    .accounts({
+      settler: provider.wallet.publicKey,
+      market: input.marketPda,
+      config: configPda,
+      marketAuthority: authorityPda,
+      priceUpdate: priceUpdateAccount,
+      pauseConfig: pausePda,
+      globalConfig: globalConfigPda,
+      dispute: disputePdaAddr,
+      pmAmmProgram: PM_AMM_PROGRAM_ID,
+    })
+    .instruction();
+  const tx = new Transaction();
+  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 230_000 }));
+  tx.add(settleIx);
+  if (input.closePriceUpdateAccounts !== false) {
+    for (const ix of opts.closeInstructions ?? []) tx.add(ix);
+  }
+  return {
+    transaction: tx,
+    ephemeralSigners: opts.ephemeralSigners ?? [],
+    priceUpdateAccount,
+  };
+}
+
+export interface SettleOracleMarketOptions {
+  /**
+   * Verification path (§2.1). "full" (default): post the FULL VAA in its
+   * own transaction, then settle in a second transaction reading the
+   * posted account — accepted under any policy, including Mainnet
+   * require_full=true. "devnet-partial": the old single-transaction
+   * trimmed-VAA (Partial{5}) path — devnet only, only while the global
+   * policy permits partial verification; rejected under require_full.
+   */
+  verification?: "full" | "devnet-partial";
+}
+
+/**
+ * Build the settle transaction (DEVNET-PARTIAL ONLY): [receiver
+ * postUpdateAtomic (TRIMMED Hermes VAA, Partial{5})] + [wrapper settle]
+ * (+ [reclaimRent closes]) in ONE transaction. The VAA is posted in the
+ * same transaction the wrapper reads, so the price account is fresh and
+ * receiver-verified (§4.5) — but only partially verified. The program
+ * accepts this only while the global policy permits partial verification
+ * (devnet: require_full=false, min_partial_signatures=5). Prefer
+ * settleOracleMarket with verification "full" (the default) everywhere
+ * else. Requires the program to be deployed.
+ */
+export async function buildSettleTransactionDevnetPartial(
   provider: AnchorProvider,
   input: SettleOracleMarketInput,
 ): Promise<{
@@ -989,7 +1258,9 @@ export async function buildSettleTransaction(
       publishTime: input.publishTime,
     })).vaaBase64;
   const { postInstructions, closeInstructions, ephemeralSigners, priceFeedIdToPriceUpdateAccount } =
-    await buildPostPriceUpdateInstructions(provider, vaaBase64);
+    await buildPostPriceUpdateInstructions(provider, vaaBase64, {
+      fullVerification: false,
+    });
   const feedKey = input.feedIdHex.replace(/^0x/, "").toLowerCase();
   const priceUpdateAccount =
     priceFeedIdToPriceUpdateAccount[`0x${feedKey}`] ??
@@ -1000,6 +1271,8 @@ export async function buildSettleTransaction(
   const [configPda] = oracleConfigPda(input.marketPda);
   const [authorityPda] = marketAuthorityPda(input.marketId);
   const [pausePda] = settlementPausePda();
+  const [globalConfigPda] = settlementConfigPda();
+  const [disputePdaAddr] = disputePda(input.marketPda);
   const settleIx = await program.methods
     .settle()
     .accounts({
@@ -1009,6 +1282,8 @@ export async function buildSettleTransaction(
       marketAuthority: authorityPda,
       priceUpdate: priceUpdateAccount,
       pauseConfig: pausePda,
+      globalConfig: globalConfigPda,
+      dispute: disputePdaAddr,
       pmAmmProgram: PM_AMM_PROGRAM_ID,
     })
     .instruction();
@@ -1029,19 +1304,16 @@ export async function buildSettleTransaction(
   return { transaction: tx, ephemeralSigners, priceUpdateAccount };
 }
 
-/**
- * Settle an oracle market: fetch/post the Hermes update, CPI resolve_market
- * via the wrapper, and record the settlement on-chain — atomically, in one
- * transaction. Anyone may call it (permissionless); the program enforces
- * expiry, feed, window/staleness and confidence checks. Requires the
- * program to be deployed.
- */
-export async function settleOracleMarket(
+/** @deprecated Use settleOracleMarket with verification "full" (default)
+ *  or buildSettleTransactionDevnetPartial for the labelled devnet-partial
+ *  path. Kept so existing callers do not break at import time. */
+export const buildSettleTransaction = buildSettleTransactionDevnetPartial;
+
+async function sendTransactionWithEphemerals(
   provider: AnchorProvider,
-  input: SettleOracleMarketInput,
-): Promise<SettleOracleMarketResult> {
-  const { transaction, ephemeralSigners, priceUpdateAccount } =
-    await buildSettleTransaction(provider, input);
+  transaction: Transaction,
+  ephemeralSigners: Keypair[],
+): Promise<string> {
   const connection: Connection = provider.connection;
   const { blockhash, lastValidBlockHeight } =
     await connection.getLatestBlockhash("confirmed");
@@ -1056,8 +1328,754 @@ export async function settleOracleMarket(
     { signature, blockhash, lastValidBlockHeight },
     "confirmed",
   );
+  return signature;
+}
+
+/**
+ * Settle an oracle market: fetch/post the Hermes update, CPI resolve_market
+ * via the wrapper, and record the settlement on-chain. Anyone may call it
+ * (permissionless); the program enforces expiry, feed, verification level,
+ * window/staleness, confidence and the boundary-observation rule.
+ *
+ * Default ("full", §2.1): TWO transactions — tx 1 posts the FULL VAA to
+ * the receiver (VerificationLevel::Full), tx 2 settles reading the posted
+ * account (+ reclaims its rent). A full VAA does not fit in one
+ * transaction with the settle instruction, so the split is required, not
+ * optional. Requires the program to be deployed.
+ */
+export async function settleOracleMarket(
+  provider: AnchorProvider,
+  input: SettleOracleMarketInput,
+  opts: SettleOracleMarketOptions = {},
+): Promise<SettleOracleMarketResult & { postSignature: string | null }> {
+  const verification = opts.verification ?? "full";
+  if (verification === "devnet-partial") {
+    const { transaction, ephemeralSigners, priceUpdateAccount } =
+      await buildSettleTransactionDevnetPartial(provider, input);
+    const signature = await sendTransactionWithEphemerals(
+      provider,
+      transaction,
+      ephemeralSigners,
+    );
+    return {
+      signature,
+      postSignature: null,
+      priceUpdateAccount: priceUpdateAccount.toBase58(),
+    };
+  }
+  const vaaBase64 =
+    input.priceUpdateData ??
+    (await fetchHermesPriceUpdate(input.feedIdHex, {
+      publishTime: input.publishTime,
+    })).vaaBase64;
+  const { postInstructions, closeInstructions, ephemeralSigners, priceFeedIdToPriceUpdateAccount } =
+    await buildPostPriceUpdateInstructions(provider, vaaBase64, {
+      fullVerification: true,
+    });
+  const feedKey = input.feedIdHex.replace(/^0x/, "").toLowerCase();
+  const priceUpdateAccount =
+    priceFeedIdToPriceUpdateAccount[`0x${feedKey}`] ??
+    Object.values(priceFeedIdToPriceUpdateAccount)[0];
+  if (!priceUpdateAccount) {
+    throw new Error("Pyth receiver returned no price update account for the feed.");
+  }
+  // Tx 1: post the full VAA (no close yet — the settle tx reclaims rent).
+  const postTx = new Transaction();
+  postTx.add(
+    ComputeBudgetProgram.setComputeUnitLimit({
+      units: POST_UPDATE_ATOMIC_COMPUTE_BUDGET,
+    }),
+  );
+  for (const ix of postInstructions) postTx.add(ix);
+  const postSignature = await sendTransactionWithEphemerals(
+    provider,
+    postTx,
+    ephemeralSigners,
+  );
+  // Tx 2: settle reading the posted account (+ reclaim rent).
+  const { transaction: settleTx } = await buildSettleOnlyTransaction(
+    provider,
+    input,
+    priceUpdateAccount,
+    { ephemeralSigners, closeInstructions },
+  );
+  const signature = await sendTransactionWithEphemerals(
+    provider,
+    settleTx,
+    ephemeralSigners,
+  );
   return {
     signature,
+    postSignature,
     priceUpdateAccount: priceUpdateAccount.toBase58(),
+  };
+}
+
+// ---- Phase 2: global policy, pause rotation, dispute, refund -----------
+
+/** A 0x feed id as the byte array the program expects. */
+export function feedIdToBytes(feedIdHex: string): number[] {
+  return Array.from(Buffer.from(feedIdHex.replace(/^0x/, ""), "hex"));
+}
+
+export interface GlobalConfigInput {
+  /** Mainnet MUST be true; devnet initializes false (partial allowed). */
+  requireFull: boolean;
+  /** Devnet-partial minimum guardian signatures (1..13). */
+  minPartialSignatures: number;
+  /** Fallback observation max age, seconds (1..604800). */
+  maxFallbackAgeSecs: number;
+  /** Approved collateral mint (mUSDC on devnet). */
+  approvedCollateralMint: PublicKey;
+  /** Adjudicator key (provider-neutral placeholder until a verified
+   *  third-party adjudication provider is integrated). */
+  adjudicator: PublicKey;
+  /** Adjudication window, seconds (1..2592000). */
+  challengeWindowSecs: number;
+  /** Dispute bond, mUSDC micro-units (> 0). */
+  disputeBondAmount: number;
+  /** Initial allowlist: feed id + canonical asset symbol each. */
+  feeds: Array<{ feedIdHex: string; assetSymbol: string }>;
+}
+
+/** The three allowlisted feeds (SOL/BTC/ETH) in program-arg form. */
+export function defaultAllowlistFeeds(): Array<{ feedId: number[]; assetSymbol: string }> {
+  return (Object.keys(PYTH_FEEDS) as OracleAsset[]).map((asset) => ({
+    feedId: feedIdToBytes(PYTH_FEEDS[asset].feedId),
+    assetSymbol: asset,
+  }));
+}
+
+/** Build initialize_global_config (one-time, pause authority only). */
+export async function buildInitializeGlobalConfigInstruction(
+  provider: AnchorProvider,
+  input: GlobalConfigInput,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [globalConfigPda] = settlementConfigPda();
+  const [pausePda] = settlementPausePda();
+  return program.methods
+    .initializeGlobalConfig(
+      input.requireFull,
+      input.minPartialSignatures,
+      new BN(input.maxFallbackAgeSecs),
+      input.approvedCollateralMint,
+      input.adjudicator,
+      new BN(input.challengeWindowSecs),
+      new BN(input.disputeBondAmount),
+      input.feeds.map((f) => ({
+        feedId: feedIdToBytes(f.feedIdHex),
+        assetSymbol: f.assetSymbol,
+      })),
+    )
+    .accounts({
+      payer: provider.wallet.publicKey,
+      globalConfig: globalConfigPda,
+      pauseConfig: pausePda,
+      systemProgram: SystemProgram.programId,
+    })
+    .instruction();
+}
+
+/** Build update_global_config (pause authority only; allowlist unchanged). */
+export async function buildUpdateGlobalConfigInstruction(
+  provider: AnchorProvider,
+  input: Omit<GlobalConfigInput, "approvedCollateralMint" | "feeds">,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [globalConfigPda] = settlementConfigPda();
+  const [pausePda] = settlementPausePda();
+  return program.methods
+    .updateGlobalConfig(
+      input.requireFull,
+      input.minPartialSignatures,
+      new BN(input.maxFallbackAgeSecs),
+      input.adjudicator,
+      new BN(input.challengeWindowSecs),
+      new BN(input.disputeBondAmount),
+    )
+    .accounts({
+      authority: provider.wallet.publicKey,
+      globalConfig: globalConfigPda,
+      pauseConfig: pausePda,
+    })
+    .instruction();
+}
+
+/** Build add_allowed_feed (pause authority only). */
+export async function buildAddAllowedFeedInstruction(
+  provider: AnchorProvider,
+  feedIdHex: string,
+  assetSymbol: string,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [globalConfigPda] = settlementConfigPda();
+  const [pausePda] = settlementPausePda();
+  return program.methods
+    .addAllowedFeed(feedIdToBytes(feedIdHex), assetSymbol)
+    .accounts({
+      authority: provider.wallet.publicKey,
+      globalConfig: globalConfigPda,
+      pauseConfig: pausePda,
+    })
+    .instruction();
+}
+
+/** Build remove_allowed_feed (pause authority only). */
+export async function buildRemoveAllowedFeedInstruction(
+  provider: AnchorProvider,
+  feedIdHex: string,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [globalConfigPda] = settlementConfigPda();
+  const [pausePda] = settlementPausePda();
+  return program.methods
+    .removeAllowedFeed(feedIdToBytes(feedIdHex))
+    .accounts({
+      authority: provider.wallet.publicKey,
+      globalConfig: globalConfigPda,
+      pauseConfig: pausePda,
+    })
+    .instruction();
+}
+
+/** Build rotate_pause_authority (current pause authority only). */
+export async function buildRotatePauseAuthorityInstruction(
+  provider: AnchorProvider,
+  newAuthority: PublicKey,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [pausePda] = settlementPausePda();
+  return program.methods
+    .rotatePauseAuthority(newAuthority)
+    .accounts({
+      pauseAuthority: provider.wallet.publicKey,
+      pauseConfig: pausePda,
+    })
+    .instruction();
+}
+
+export interface ChallengeDisputeInput {
+  marketPda: PublicKey;
+  /** sha256 of the evidence document, 64 hex chars (immutable reference). */
+  evidenceHashHex: string;
+  /** Off-chain evidence location (IPFS/HTTPS), ≤128 bytes. */
+  evidenceUri: string;
+}
+
+/** Build challenge_dispute. The challenger's bond (global-config amount,
+ *  in mUSDC) moves from their ATA to the dispute PDA's ATA. The market
+ *  must be Pending; settlement blocks while the dispute is Active. */
+export async function buildChallengeDisputeInstruction(
+  provider: AnchorProvider,
+  input: ChallengeDisputeInput,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [configPda] = oracleConfigPda(input.marketPda);
+  const [globalConfigPda] = settlementConfigPda();
+  const [disputePdaAddr] = disputePda(input.marketPda);
+  const challenger = provider.wallet.publicKey;
+  const evidenceHash = Array.from(Buffer.from(input.evidenceHashHex, "hex"));
+  if (evidenceHash.length !== 32) {
+    throw new Error("evidenceHashHex must be 32 bytes (64 hex chars).");
+  }
+  return program.methods
+    .challengeDispute(evidenceHash, input.evidenceUri)
+    .accounts({
+      challenger,
+      config: configPda,
+      market: input.marketPda,
+      globalConfig: globalConfigPda,
+      dispute: disputePdaAddr,
+      bondAta: getAssociatedTokenAddressSync(MUSDC_MINT, disputePdaAddr, true),
+      challengerAta: getAssociatedTokenAddressSync(MUSDC_MINT, challenger),
+      collateralMint: MUSDC_MINT,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      associatedTokenProgram: ASSOCIATED_TOKEN_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+    })
+    .instruction();
+}
+
+export interface ResolveDisputeInput {
+  marketPda: PublicKey;
+  challenger: PublicKey;
+  creator: PublicKey;
+  /** true = upheld (bond to challenger, refund opens); false = rejected
+   *  (bond to creator, settlement unblocks). */
+  upheld: boolean;
+}
+
+/** Build resolve_dispute. The signer must be the adjudicator key in
+ *  global config, and the challenge window must not have expired. */
+export async function buildResolveDisputeInstruction(
+  provider: AnchorProvider,
+  input: ResolveDisputeInput,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [configPda] = oracleConfigPda(input.marketPda);
+  const [globalConfigPda] = settlementConfigPda();
+  const [disputePdaAddr] = disputePda(input.marketPda);
+  return program.methods
+    .resolveDispute(input.upheld)
+    .accounts({
+      adjudicator: provider.wallet.publicKey,
+      dispute: disputePdaAddr,
+      config: configPda,
+      globalConfig: globalConfigPda,
+      bondAta: getAssociatedTokenAddressSync(MUSDC_MINT, disputePdaAddr, true),
+      challengerAta: getAssociatedTokenAddressSync(MUSDC_MINT, input.challenger),
+      creatorAta: getAssociatedTokenAddressSync(MUSDC_MINT, input.creator),
+      tokenProgram: TOKEN_PROGRAM_ID,
+    })
+    .instruction();
+}
+
+/** Build expire_dispute (anyone, after the challenge deadline). The bond
+ *  returns to the challenger and settlement unblocks. */
+export async function buildExpireDisputeInstruction(
+  provider: AnchorProvider,
+  marketPda: PublicKey,
+  challenger: PublicKey,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const [disputePdaAddr] = disputePda(marketPda);
+  return program.methods
+    .expireDispute()
+    .accounts({
+      caller: provider.wallet.publicKey,
+      dispute: disputePdaAddr,
+      bondAta: getAssociatedTokenAddressSync(MUSDC_MINT, disputePdaAddr, true),
+      challengerAta: getAssociatedTokenAddressSync(MUSDC_MINT, challenger),
+      tokenProgram: TOKEN_PROGRAM_ID,
+    })
+    .instruction();
+}
+
+export interface ClaimRefundInput {
+  marketPda: PublicKey;
+  marketId: number;
+}
+
+/**
+ * Build claim_refund (§4.2). Eligibility — ALL must hold: the market
+ * never settled; EITHER a dispute was upheld OR the settle timeout
+ * passed with the market still unsettled; the claimant holds YES and/or
+ * NO tokens; the creator-funded escrow still holds funds; the claimant
+ * has not claimed before. The claim burns ALL of the claimant's YES+NO
+ * tokens for the market and pays the pro-rata share of the escrow.
+ * A second claim by the same wallet fails (claim-once PDA exists).
+ */
+export async function buildClaimRefundInstruction(
+  provider: AnchorProvider,
+  input: ClaimRefundInput,
+): Promise<TransactionInstruction> {
+  const program = getSettlementProgram(provider);
+  const claimant = provider.wallet.publicKey;
+  const [configPda] = oracleConfigPda(input.marketPda);
+  const [disputePdaAddr] = disputePda(input.marketPda);
+  const [refundEscrow] = refundEscrowPda(input.marketPda);
+  const [refundClaim] = refundClaimPda(input.marketPda, claimant);
+  const yesMint = deriveYesMint(PM_AMM_PROGRAM_ID, input.marketPda);
+  const noMint = deriveNoMint(PM_AMM_PROGRAM_ID, input.marketPda);
+  return program.methods
+    .claimRefund()
+    .accounts({
+      claimant,
+      config: configPda,
+      market: input.marketPda,
+      dispute: disputePdaAddr,
+      refundEscrow,
+      escrowAta: getAssociatedTokenAddressSync(MUSDC_MINT, refundEscrow, true),
+      claimantAta: getAssociatedTokenAddressSync(MUSDC_MINT, claimant),
+      yesMint,
+      noMint,
+      claimantYesAta: getAssociatedTokenAddressSync(yesMint, claimant),
+      claimantNoAta: getAssociatedTokenAddressSync(noMint, claimant),
+      refundClaim,
+      tokenProgram: TOKEN_PROGRAM_ID,
+      systemProgram: SystemProgram.programId,
+    })
+    .instruction();
+}
+
+// ---- Phase 2 decoders -----------------------------------------------------
+
+export interface SettlementConfigView {
+  requireFull: boolean;
+  minPartialSignatures: number;
+  maxFallbackAgeSecs: number;
+  approvedCollateralMint: string;
+  adjudicator: string;
+  challengeWindowSecs: number;
+  disputeBondAmount: bigint;
+  feeds: Array<{ feedId: string; assetSymbol: string }>;
+}
+
+/** Decode a raw Anchor-decoded SettlementConfig account. */
+export function decodeSettlementConfigAccount(
+  raw: Record<string, unknown>,
+): SettlementConfigView {
+  const f = (camel: string, snake: string): unknown => raw[camel] ?? raw[snake];
+  const feedIds = (f("feedIds", "feed_ids") as number[][]) ?? [];
+  const symbols = (f("assetSymbols", "asset_symbols") as number[][]) ?? [];
+  const count = (f("feedCount", "feed_count") as number) ?? 0;
+  const feeds: Array<{ feedId: string; assetSymbol: string }> = [];
+  for (let i = 0; i < count && i < feedIds.length; i++) {
+    const symbolBytes = Buffer.from(symbols[i] ?? []);
+    const nul = symbolBytes.indexOf(0);
+    feeds.push({
+      feedId: "0x" + Buffer.from(feedIds[i]).toString("hex"),
+      assetSymbol: symbolBytes
+        .subarray(0, nul === -1 ? undefined : nul)
+        .toString("utf8"),
+    });
+  }
+  return {
+    requireFull: f("requireFull", "require_full") as boolean,
+    minPartialSignatures: f("minPartialSignatures", "min_partial_signatures") as number,
+    maxFallbackAgeSecs: checkedBnToNumber(
+      f("maxFallbackAgeSecs", "max_fallback_age_secs") as BN,
+      "max_fallback_age_secs",
+    ),
+    approvedCollateralMint: (f("approvedCollateralMint", "approved_collateral_mint") as PublicKey).toBase58(),
+    adjudicator: (f("adjudicator", "adjudicator") as PublicKey).toBase58(),
+    challengeWindowSecs: checkedBnToNumber(
+      f("challengeWindowSecs", "challenge_window_secs") as BN,
+      "challenge_window_secs",
+    ),
+    disputeBondAmount: BigInt(
+      (f("disputeBondAmount", "dispute_bond_amount") as BN).toString(),
+    ),
+    feeds,
+  };
+}
+
+export type DisputeStatusView = "active" | "upheld" | "rejected" | "expired";
+
+export interface MarketDisputeView {
+  marketId: number;
+  marketPda: string;
+  challenger: string;
+  bondAmount: bigint;
+  evidenceHash: string;
+  evidenceUri: string;
+  createdTs: number;
+  deadlineTs: number;
+  status: DisputeStatusView;
+  resolutionTs: number;
+}
+
+/** Decode a raw Anchor-decoded MarketDispute account. */
+export function decodeDisputeAccount(raw: Record<string, unknown>): MarketDisputeView {
+  const f = (camel: string, snake: string): unknown => raw[camel] ?? raw[snake];
+  const statusRaw = raw.status as Record<string, unknown>;
+  const status: DisputeStatusView =
+    statusRaw.active !== undefined
+      ? "active"
+      : statusRaw.upheld !== undefined
+        ? "upheld"
+        : statusRaw.rejected !== undefined
+          ? "rejected"
+          : "expired";
+  const hashBytes = f("evidenceHash", "evidence_hash") as number[];
+  return {
+    marketId: checkedBnToNumber(f("marketId", "market_id") as BN, "market_id"),
+    marketPda: (f("marketPda", "market_pda") as PublicKey).toBase58(),
+    challenger: (f("challenger", "challenger") as PublicKey).toBase58(),
+    bondAmount: BigInt((f("bondAmount", "bond_amount") as BN).toString()),
+    evidenceHash: Buffer.from(hashBytes).toString("hex"),
+    evidenceUri: f("evidenceUri", "evidence_uri") as string,
+    createdTs: checkedBnToNumber(f("createdTs", "created_ts") as BN, "created_ts"),
+    deadlineTs: checkedBnToNumber(f("deadlineTs", "deadline_ts") as BN, "deadline_ts"),
+    status,
+    resolutionTs: checkedBnToNumber(
+      f("resolutionTs", "resolution_ts") as BN,
+      "resolution_ts",
+    ),
+  };
+}
+
+/** Read the global SettlementConfig from chain (source of truth for the
+ *  verification policy, allowlist and adjudicator). */
+export async function fetchSettlementConfig(
+  provider: AnchorProvider,
+): Promise<SettlementConfigView> {
+  const program = getSettlementProgram(provider);
+  const [configPda] = settlementConfigPda();
+  const raw = (await (program.account as unknown as {
+    settlementConfig: { fetch: (pda: PublicKey) => Promise<unknown> };
+  }).settlementConfig.fetch(configPda)) as unknown as Record<string, unknown>;
+  return decodeSettlementConfigAccount(raw);
+}
+
+/** Read a market's dispute from chain, or null when none was ever posted. */
+export async function fetchDispute(
+  provider: AnchorProvider,
+  marketPda: PublicKey,
+): Promise<MarketDisputeView | null> {
+  const program = getSettlementProgram(provider);
+  const [disputePdaAddr] = disputePda(marketPda);
+  const info = await provider.connection.getAccountInfo(disputePdaAddr);
+  if (!info) return null;
+  const raw = (await (program.account as unknown as {
+    marketDispute: { fetch: (pda: PublicKey) => Promise<unknown> };
+  }).marketDispute.fetch(disputePdaAddr)) as unknown as Record<string, unknown>;
+  return decodeDisputeAccount(raw);
+}
+
+// ---- Phase 2: refund eligibility reads (UI) ------------------------------
+
+/**
+ * Refund escrow ATA for a market — the mUSDC account owned by the
+ * per-market refund PDA. Existence of the ATA alone means nothing: create
+ * initialises it even when `refund_escrow_amount` is 0. The signal is the
+ * BALANCE — 0 (or a missing ATA, e.g. a market created before Phase 2)
+ * means no refund escrow was funded, so no refund can ever be paid.
+ * The config account stores no escrow amount; the ATA balance is the
+ * only on-chain record of what the escrow still holds.
+ */
+export function refundEscrowAta(marketPda: PublicKey): PublicKey {
+  const [escrow] = refundEscrowPda(marketPda);
+  return getAssociatedTokenAddressSync(MUSDC_MINT, escrow, true);
+}
+
+/** RefundClaim account discriminator (IDL `accounts[].discriminator`). */
+export const REFUND_CLAIM_DISCRIMINATOR = [141, 131, 251, 43, 14, 187, 12, 52];
+
+export interface RefundClaimView {
+  marketId: number;
+  marketPda: string;
+  claimant: string;
+  /** YES + NO tokens burned by this claim. */
+  tokensBurned: bigint;
+  /** mUSDC micro-units paid from the refund escrow. */
+  amountPaidMicro: bigint;
+  claimedTs: number;
+}
+
+/**
+ * Decode a raw RefundClaim account (Borsh, IDL field order: market_id,
+ * market_pda, challenger… claimant, tokens_burned, amount_paid,
+ * claimed_ts). Returns null for an empty, short, or foreign account —
+ * a missing account simply means this wallet never claimed.
+ */
+export function decodeRefundClaimAccount(
+  data: Buffer | Uint8Array,
+): RefundClaimView | null {
+  const buf = Buffer.from(data);
+  if (buf.length < 104) return null;
+  if (!REFUND_CLAIM_DISCRIMINATOR.every((b, i) => buf[i] === b)) return null;
+  return {
+    marketId: checkedBigIntToNumber(buf.readBigUInt64LE(8), "market_id"),
+    marketPda: new PublicKey(buf.subarray(16, 48)).toBase58(),
+    claimant: new PublicKey(buf.subarray(48, 80)).toBase58(),
+    tokensBurned: buf.readBigUInt64LE(80),
+    amountPaidMicro: buf.readBigUInt64LE(88),
+    claimedTs: checkedBigIntToNumber(buf.readBigInt64LE(96), "claimed_ts"),
+  };
+}
+
+export type RefundDisputeInput =
+  | "none"
+  | "active"
+  | "upheld"
+  | "rejected"
+  | "expired"
+  | "unknown";
+
+export interface RefundEligibilityInput {
+  /** The market has settled (config status Settled). */
+  settled: boolean;
+  /** now >= end_ts + settle_timeout_secs with the market still unsettled. */
+  timeoutPassed: boolean;
+  dispute: RefundDisputeInput;
+  /** Live escrow ATA balance, micro-units. 0 = no escrow funded (or
+   *  fully paid out). null = the escrow could not be read. */
+  escrowBalanceMicro: bigint | null;
+  /** Whether the connected wallet currently holds YES and/or NO tokens.
+   *  null = no wallet connected (unknown). */
+  holdsTokens: boolean | null;
+  /** Whether the wallet already claimed a refund for this market.
+   *  null = no wallet connected (unknown). */
+  alreadyClaimed: boolean | null;
+}
+
+/**
+ * UI refund state (§4.2 eligibility rule, in the program's own priority
+ * order). A settled market is never refundable; an Active dispute blocks
+ * both settlement and refunds; a wallet that already claimed is done;
+ * an empty escrow pays nothing whatever else holds. Only when the
+ * trigger (dispute upheld OR timeout passed) is met, the escrow holds
+ * funds, the wallet holds tokens and has not claimed is the refund
+ * actually available. Anything unreadable resolves to "unknown" — the
+ * UI shows no refund affordance and no promise rather than guessing.
+ */
+export type RefundUiState =
+  | "settled"
+  | "dispute-active"
+  | "refund-claimed"
+  | "no-escrow"
+  | "refund-eligible"
+  | "not-yet-eligible"
+  | "unknown";
+
+export function resolveRefundUiState(
+  input: RefundEligibilityInput,
+): RefundUiState {
+  if (input.settled) return "settled";
+  if (input.dispute === "active") return "dispute-active";
+  if (input.alreadyClaimed === true) return "refund-claimed";
+  if (input.escrowBalanceMicro === BigInt(0)) return "no-escrow";
+  const trigger = input.dispute === "upheld" || input.timeoutPassed;
+  if (!trigger) return "not-yet-eligible";
+  if (
+    input.escrowBalanceMicro === null ||
+    input.dispute === "unknown" ||
+    input.holdsTokens === null ||
+    input.alreadyClaimed === null
+  ) {
+    return "unknown";
+  }
+  if (!input.holdsTokens) return "not-yet-eligible";
+  return "refund-eligible";
+}
+
+export interface RefundState {
+  /** Live escrow ATA balance, micro-units. null = could not be read. */
+  escrowBalanceMicro: bigint | null;
+  escrowAta: string;
+  dispute: RefundDisputeInput;
+  /** null when no wallet is connected (the claim record is per-wallet). */
+  alreadyClaimed: boolean | null;
+  /** The wallet's claim record, when one exists. */
+  claim: RefundClaimView | null;
+  /** Wallet YES/NO balances, raw token units. null when no wallet. */
+  walletYesMicro: bigint | null;
+  walletNoMicro: bigint | null;
+  /**
+   * Pro-rata estimate (computeRefundShareMicro on live balances +
+   * supplies), micro-units — display only. null unless the wallet holds
+   * tokens against a funded escrow. The chain computes the exact payout
+   * at claim time; others claiming first can lower it.
+   */
+  estimatedRefundMicro: bigint | null;
+}
+
+/**
+ * Read every refund-eligibility signal for a market from chain
+ * (read-only — no transactions). Escrow existence is the ATA balance
+ * (see refundEscrowAta); the dispute comes from fetchDispute; the
+ * claim-once record is the RefundClaim PDA's existence; holdings and
+ * supplies come from the token accounts/mints. A missing token account
+ * reads as 0; an RPC failure on a read resolves that signal to null
+ * (unknown) so the UI stays conservative instead of inventing a state.
+ *
+ * NOTE: the read-only provider below mirrors readOnlySettlementProvider
+ * (oracle-sync.ts) inline — oracle.ts cannot import oracle-sync (it
+ * imports this module), so the dummy wallet is duplicated here rather
+ * than creating a cycle.
+ */
+export async function fetchRefundState(
+  connection: Connection,
+  marketPda: PublicKey,
+  wallet: PublicKey | null,
+): Promise<RefundState> {
+  const escrowAta = refundEscrowAta(marketPda);
+  const yesMint = deriveYesMint(PM_AMM_PROGRAM_ID, marketPda);
+  const noMint = deriveNoMint(PM_AMM_PROGRAM_ID, marketPda);
+
+  const escrowBalanceMicro: bigint | null = await connection
+    .getAccountInfo(escrowAta)
+    .then((info) => {
+      if (!info) return BigInt(0);
+      return connection
+        .getTokenAccountBalance(escrowAta)
+        .then((b) => BigInt(b.value.amount))
+        .catch(() => null);
+    })
+    .catch(() => null);
+
+  let dispute: RefundDisputeInput = "none";
+  try {
+    const provider = new AnchorProvider(
+      connection,
+      {
+        publicKey: new PublicKey("11111111111111111111111111111111"),
+        signTransaction: async () => {
+          throw new Error("Read-only settlement provider cannot sign.");
+        },
+        signAllTransactions: async () => {
+          throw new Error("Read-only settlement provider cannot sign.");
+        },
+      },
+      { commitment: "confirmed" },
+    );
+    const view = await fetchDispute(provider, marketPda);
+    dispute = view ? view.status : "none";
+  } catch {
+    dispute = "unknown";
+  }
+
+  let alreadyClaimed: boolean | null = null;
+  let claim: RefundClaimView | null = null;
+  let walletYesMicro: bigint | null = null;
+  let walletNoMicro: bigint | null = null;
+  if (wallet) {
+    const [claimPda] = refundClaimPda(marketPda, wallet);
+    const claimInfo = await connection.getAccountInfo(claimPda).catch(() => null);
+    if (claimInfo) {
+      alreadyClaimed = true;
+      claim = decodeRefundClaimAccount(claimInfo.data);
+    } else {
+      alreadyClaimed = false;
+    }
+    const tokenBalance = (mint: PublicKey): Promise<bigint> =>
+      connection
+        .getTokenAccountBalance(getAssociatedTokenAddressSync(mint, wallet))
+        .then((b) => BigInt(b.value.amount))
+        .catch(() => BigInt(0));
+    [walletYesMicro, walletNoMicro] = await Promise.all([
+      tokenBalance(yesMint),
+      tokenBalance(noMint),
+    ]);
+  }
+
+  const supply = (mint: PublicKey): Promise<bigint | null> =>
+    connection
+      .getTokenSupply(mint)
+      .then((s) => BigInt(s.value.amount))
+      .catch(() => null);
+  const [yesSupply, noSupply] = await Promise.all([
+    supply(yesMint),
+    supply(noMint),
+  ]);
+
+  let estimatedRefundMicro: bigint | null = null;
+  if (
+    walletYesMicro !== null &&
+    walletNoMicro !== null &&
+    escrowBalanceMicro !== null &&
+    escrowBalanceMicro > BigInt(0) &&
+    yesSupply !== null &&
+    noSupply !== null
+  ) {
+    const tokens = walletYesMicro + walletNoMicro;
+    const total = yesSupply + noSupply;
+    if (tokens > BigInt(0) && total > BigInt(0)) {
+      const share = computeRefundShareMicro(tokens, escrowBalanceMicro, total);
+      estimatedRefundMicro = share > BigInt(0) ? share : null;
+    }
+  }
+
+  return {
+    escrowBalanceMicro,
+    escrowAta: escrowAta.toBase58(),
+    dispute,
+    alreadyClaimed,
+    claim,
+    walletYesMicro,
+    walletNoMicro,
+    estimatedRefundMicro,
   };
 }

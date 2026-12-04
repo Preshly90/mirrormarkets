@@ -4,6 +4,7 @@
 **Scope:** Can Pyth Network oracle settlement replace creator-controlled resolution for MirrorMarkets' PREDICT pm-AMM markets, and if so, by extension or by fork?
 **Status:** Research only. No code was changed, nothing was deployed, no wallet signed anything.
 **Update 2026-12-02 ~09:10 WAT:** the wrapper was built, deployed (program `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`) and verified end to end on Devnet — two oracle markets settled live (see `docs/TRACTION.md`). Per the user's 2026-12-02 requirement the app offers oracle-settled creation only (there was never a plain create path in the UI); the "alongside the existing creator-resolved flow — do not remove it" guidance in §8 and the schedule section is superseded for the app's offered creation flow. Seeded demo markets in `scripts/` remain dev-only seeding for trading liquidity, not an in-app path.
+**Update 2026-12-04:** Phase 2 audit remediation implemented (§12) — global policy config, Pyth verification-level enforcement + full-VAA two-transaction settlement, deterministic boundary observation rule, pause-authority restriction + rotation, dispute lifecycle (adjudication pending provider verification), creator-funded refund escrow, feed allowlist + approved collateral, explicit timing bounds + checked arithmetic. Per-market config layout unchanged. **DEPLOYED to devnet 2026-12-04 (SBPF v3 build — SIMD-0500; see §12.11) and verified live end to end for create / dispute / refund; the live settle + claim path is still blocked on the missing Hermes API key (`PYTH_API_KEY`, a user signup step) — see §12.11.**
 **Caveat:** The MirrorMarkets repo is under active modification by a parallel QA-fix batch while this report was written; file contents cited here are as read on 2026-12-02 ~03:30–03:45 WAT. Re-verify line references before building.
 
 ---
@@ -433,6 +434,395 @@ Additional tests (from the design, not the brief): config immutability (no updat
 7. **Keeper:** who runs the settlement keeper (the team, a cron, or purely user-submitted transactions)? Permissionless settle means anyone *can* settle, but in practice someone must bother — the demo needs a named keeper.
 
 ---
+
+## 12. Phase 2 — external-audit remediation (2026-12-04)
+
+Implemented in the wrapper program (`anchor/programs/mirrormarkets_settlement/`)
+and its TS client (`src/lib/predict/oracle.ts`). The per-market
+`OracleMarketConfig` layout is UNCHANGED (308 bytes) — the two
+already-settled live markets' configs and the sync decoder keep working
+under the new program. **Deployed to devnet 2026-12-04 (see §12.11 for
+the deploy record and the four bugs the live verification caught).**
+
+### 12.1 Global policy account — `SettlementConfig` (seeds `["settlement_config"]`)
+
+One account per program, created once by `initialize_global_config`
+(signer must be the current pause authority) and updated only by that
+authority (`update_global_config`, `add_allowed_feed`,
+`remove_allowed_feed`). It holds the Pyth verification policy, the
+fallback age bound, the feed allowlist, the approved collateral mint,
+and the dispute adjudicator/window/bond. Every change emits an event.
+
+| Policy field | Devnet initial value | Mainnet requirement |
+|---|---|---|
+| `require_full` | `false` (devnet-partial) | **`true`** — only `VerificationLevel::Full` settles |
+| `min_partial_signatures` | `5` | ignored when `require_full` is true |
+| `max_fallback_age_secs` | 86,400 (1 day) | ≤ 7 days |
+| `approved_collateral_mint` | mUSDC `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` | approved mint |
+| `adjudicator` | builder wallet (placeholder — see §12.5) | verified provider key |
+| `challenge_window_secs` | 604,800 (7 days) | ≤ 30 days |
+| `dispute_bond_amount` | 5,000,000 (5 mUSDC) | > 0 |
+
+The program cannot detect its cluster on-chain, so the Mainnet
+`require_full = true` setting is a deployment-checklist item, not a
+compile-time guarantee.
+
+### 12.2 Pyth verification level (§2.1)
+
+The program enforces the policy in `parse_price_update_checked`
+(`pyth.rs`), BEFORE reading any price, on both `settle` and
+`settle_timeout_fallback`: `Full` always passes; `Partial{n}` passes
+only when partial verification is permitted and `n >=
+min_partial_signatures` (so `Partial{1}` and `Partial{0}` are rejected
+on devnet); a malformed verification encoding fails deserialization
+first. The client no longer trims VAAs for settlement: the default path
+posts the FULL VAA in its own transaction and settles in a second
+transaction reading the posted account (a full VAA + settle does not fit
+in one 1232-byte transaction — the audit explicitly allows the split).
+The trimmed/partial path survives only as the explicitly-labelled
+`devnet-partial` option (`buildSettleTransactionDevnetPartial`,
+`settleOracleMarket({ verification: "devnet-partial" })`).
+
+### 12.3 Deterministic settlement (§2.2)
+
+The observation rule is now pinned in the market's immutable terms:
+
+- **AtExpiry:** only the FIRST observation at or after expiry settles —
+  the update that straddles the expiry boundary
+  (`prev_publish_time < end_ts <= publish_time`, checkable on-chain
+  from one `PriceUpdateV2` account). A later in-window update is
+  rejected (`NotBoundaryObservation`), so callers cannot pick among
+  qualifying updates for a different outcome. The keeper must post the
+  boundary update (`fetchBoundaryPriceUpdate(feed, end_ts)`).
+- **AtSettlement:** the observation must be fresh at settle time
+  (`now - publish_time <= max_staleness_secs`); first valid settle wins.
+- **First-valid-settle-wins / no re-settlement:** config `Pending` +
+  pm-AMM `resolved == false` are checked before any oracle work, and
+  pm-AMM enforces it again in `resolve_market`.
+- **Fallback age:** a fallback observation must satisfy
+  `publish_time >= end_ts - max_fallback_age_secs` (global policy, ≤ 7
+  days) as well as `publish_time <= end_ts`. The push account's current
+  observation is by construction the last pre-expiry one.
+- **Missing observations:** the market stays `Pending` and anyone may
+  retry; `redeem_pair` remains the exit. **Delayed updates** are governed
+  by the same window/staleness bounds. **Confidence thresholds** are
+  enforced on every path (`validate_observation`). **Market
+  cancellation:** there is no cancel instruction — a market that can
+  never settle stays `Pending` with `redeem_pair` and (if funded) the
+  §12.6 refund as exits; a disputed market follows §12.5.
+- **Checked arithmetic (§5.2):** every `u64` config value converts via
+  `i64::try_from` (`to_i64_checked`) and every timestamp bound via
+  `checked_add`/`checked_sub` — no `as i64` cast on a `u64` remains on
+  any settlement path. **Exact comparison (§5.2):** outcomes now use
+  `compare_price_exact` (checked i128 cross-scaling, no division), so a
+  price a fraction above the target is `Above` — the old truncating
+  `normalize_price` is off the settlement path (kept for display/tests).
+- **Bounds (§5.2):** `observation_window_secs` 1..7 days,
+  `max_staleness_secs` 1..1 day, `settle_timeout_secs` 1..1 year —
+  enforced at creation (`validate_timing_bounds`).
+
+### 12.4 Pause authority (§2.3)
+
+`initialize_pause` now requires the signer to be the predetermined
+authority `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ` (the builder
+wallet — confirmed as the on-chain pause authority on devnet
+2026-12-04, pause PDA
+`CoTdquZuMmk4jHLUMidRAwGkbn1CQLEF7iRssKWdo3H2`, `paused = false`).
+`rotate_pause_authority` (current authority only, emits
+`PauseAuthorityRotated`) hands over to a new key; the old authority
+loses access immediately. Pause permissions stay separate from
+settlement/resolution: settlement is permissionless, pause only blocks
+creation/settlement.
+
+Pause scope (exact): paused blocks `create_oracle_market`, `settle`,
+`settle_timeout_fallback`. It does NOT block `claim_creator_fees`,
+`challenge_dispute`, `resolve_dispute`, `expire_dispute`,
+`claim_refund`, `rotate_pause_authority`, global-config admin, or any
+pm-AMM-side instruction (`claim_winnings`, `redeem_pair`, swaps,
+liquidity). **Mainnet gate (not live on devnet):** rotate the pause
+authority to a tested multisig (Squads) with a timelock for sensitive
+changes before any mainnet deployment. The rotation hook is the
+mechanism; the multisig itself is a deployment step.
+
+### 12.5 Dispute lifecycle (§4.1)
+
+`challenge_dispute` (challenger posts the bond in mUSDC to the dispute
+PDA's ATA) → `resolve_dispute` (adjudicator key only, inside the
+challenge window) or `expire_dispute` (anyone, after the deadline).
+The dispute account stores the challenger, bond amount, evidence hash
+(sha256, immutable reference) + evidence URI (≤128 bytes), deadline,
+and status (`Active` / `Upheld` / `Rejected` / `Expired`). Exactly one
+dispute may ever exist per market. Bond accounting: Upheld → bond
+returns to the challenger and the refund path opens; Rejected → bond
+goes to the market creator; Expired → bond returns to the challenger.
+While a dispute is `Active` — and permanently once `Upheld` —
+ordinary settlement is blocked (`DisputeActive`); `Rejected`/`Expired`
+unblock it.
+
+**Challenge window, stated honestly:** a challenge may only be posted
+while the market is `Pending` (pre-settlement). There is deliberately
+NO post-settlement challenge: pm-AMM `claim_winnings` finalizes payouts
+the moment `resolve_market` runs, so a post-settlement challenge could
+never claw payouts back. **Adjudication status:** adjudication is by a
+single provider-neutral adjudicator KEY in global config. NO
+third-party adjudication provider (Kleros, UMA, Reality.eth, or any
+other) was verified for a Solana deployment or security model in this
+work, so NO provider adapter is integrated and adjudication is marked
+pending provider verification in code and here. The adjudicator key is
+currently the builder wallet (a placeholder admin key, rotatable via
+`update_global_config`). **Do not market hybrid resolution until a
+provider is verified and its adapter is implemented, tested and
+deployed.**
+
+### 12.6 On-chain refund (§4.2) — escrow design and the exact eligibility rule
+
+**Funding (stated first):** the wrapper holds no user mUSDC, so a
+refund needs a funded source. The source is a CREATOR-FUNDED refund
+escrow: at market creation the creator may fund an escrow ATA (owned by
+the per-market refund PDA) with `refund_escrow_amount` mUSDC
+micro-units. `refund_escrow_amount = 0` means NO refund escrow exists
+for that market and no refund can ever be paid on it. The escrow is
+separate from the pm-AMM vault (only `claim_winnings`/`redeem_pair`
+touch that) and from the creator-fee ATA.
+
+**EXACT ELIGIBILITY RULE (UI copy — use these words):** a wallet may
+claim a refund for a market ONLY when ALL of these hold: (1) the market
+has NEVER settled; (2) EITHER a dispute for the market was UPHELD by
+the adjudicator, OR the settle timeout has passed with the market still
+unsettled; (3) the wallet currently holds YES and/or NO tokens in that
+market; (4) the refund escrow still holds funds; (5) the wallet has not
+claimed a refund for this market before. While a dispute is Active, no
+refund is payable. A settled market can never be refunded.
+
+**Payout rule:** pro-rata by tokens — `share = claimant_tokens ×
+escrow_balance / total_outstanding_tokens` (YES+NO mint supplies read
+on-chain at claim time, u128 math, rounded down), capped at the escrow
+balance still held; if the escrow is smaller than the computed share,
+the claimant is paid whatever remains (a partial claim). One-sided and
+paired positions are treated identically (tokens, not pairs), because
+`redeem_pair` already covers pairs. **Claim-once:** the claim burns ALL
+of the claimant's YES+NO tokens for the market and creates a
+per-wallet `RefundClaim` PDA; a second claim fails at account creation.
+
+### 12.7 Feed→asset allowlist + approved collateral (§4.3)
+
+`create_oracle_market` validates against global config: the feed must be
+allowlisted AND the displayed asset symbol must be the canonical symbol
+for that feed (a market can never display SOL for a BTC feed); the
+collateral mint must equal the approved mint (mUSDC on devnet) and have
+6 decimals. The app-layer binding (`PYTH_FEEDS` in `oracle.ts`)
+matches this allowlist (SOL/BTC/ETH).
+
+### 12.8 New instructions (Phase 2)
+
+`initialize_global_config`, `update_global_config`,
+`add_allowed_feed`, `remove_allowed_feed`, `rotate_pause_authority`,
+`challenge_dispute`, `resolve_dispute`, `expire_dispute`,
+`claim_refund` — plus the changed `create_oracle_market` (new
+`refund_escrow_amount` argument; new accounts: `global_config`,
+`refund_escrow`, `refund_escrow_ata`, `creator_funding_ata`,
+`associated_token_program`) and `settle` / `settle_timeout_fallback`
+(new accounts: `global_config`, `dispute`). Full inventory: 15
+instructions (see `anchor/target/idl/mirrormarkets_settlement.json`).
+
+### 12.9 Tests (Phase 2)
+
+- Rust unit tests: 16 total (was 7) — verification policy
+  (Full / Partial(5) / Partial(1) / Partial(0) / require_full),
+  checked conversions (u64::MAX rejected), boundary-observation rule,
+  fallback-age bound incl. exact boundary, timing bounds incl. extreme
+  inputs, exact price comparison (sub-cent remainder kept), refund
+  share math (one-sided / paired / partial / insufficient / overflow),
+  allowlist lookup + account layout sizes, and `read_dispute` tolerating
+  the LEN-sized account's trailing zero padding (regression for the live
+  bug in §12.11). `cargo test -p
+  mirrormarkets_settlement --lib` — 16/16.
+- TS tests (`tests/oracle.test.ts`, 46 total; `tests/oracle-ata-derivation.test.ts`,
+  5 total): exact comparison,
+  refund-share mirror, creation bounds, new PDA seeds, global-config
+  and dispute decoders, allowlist feeds, and the ATA (mint, owner)
+  argument-order regression (§12.11 bug 1) pinned against the builder's
+  real on-chain mUSDC ATA.
+- Anchor localnet suite: extended with Partial(5)/Partial(1),
+  window-edge / late / non-boundary observations, extreme configs,
+  wrong symbol/feed/mint/decimals, pause rotation, dispute
+  challenge/reject/expire, and refund one-sided/paired/repeat/
+  insufficient/upheld paths. Not run to green in this sandbox — the
+  pre-existing localnet UDP blocker (README §"Known blocker") prevents
+  any transaction from confirming here; run
+  `./scripts/run-localnet-tests.sh` on a machine without that
+  restriction. The suite now loads the builder keypair from
+  `../../.env.local` (`BUILDER_WALLET_SECRET`) for `initialize_pause`
+  / `initialize_global_config`.
+
+### 12.10 Deployment prerequisites (coordinator — do NOT skip)
+
+1. Deploy the new `.so` to devnet (program ID unchanged). **DONE
+   2026-12-04 — see §12.11.**
+2. `initialize_pause` is already done on devnet (authority = builder);
+   the new program keeps that account — do NOT re-initialize.
+3. `initialize_global_config` (NEW, once, pause authority = builder):
+   devnet values `require_full=false`, `min_partial_signatures=5`,
+   `max_fallback_age_secs=86400`, approved mint mUSDC, adjudicator =
+   builder wallet (placeholder), `challenge_window_secs=604800`,
+   `dispute_bond_amount=5_000_000`, feeds SOL/BTC/ETH. Until this runs,
+   every `create_oracle_market` / `settle` / `settle_timeout_fallback`
+   fails (missing global config account). **DONE 2026-12-04 — tx
+   `3L9Cq54QiXdTfyShKXNZwAoMhfyL4AjZVbcWvYeamFimbmuoiPqL1YKBWtahor4chPQ5gQLpro1NUtt32oj9Tt9u`,
+   slot 529221492; config PDA `CQCWBLfcb53oWXVnTUrivZRnuWYBCpZvDy3vc1BkLiqp`,
+   483 bytes.**
+4. Mainnet (later, separate deployment): initialize with
+   `require_full=true` and rotate the pause authority + adjudicator to
+   their Mainnet values (multisig) first.
+5. Re-verify on devnet: one Full-verification settle (two-tx flow), one
+   fallback settle, one dispute + one refund on a test market, before
+   presenting Phase 2 as operational. **PARTLY DONE — dispute + refund
+   verified live (§12.11); Full settle and fallback settle are blocked
+   on the missing Hermes API key (see §12.11).**
+
+### 12.11 Live deployment record — SBPF v3, and four bugs the live verification caught (2026-12-04)
+
+**SBPF v3 / SIMD-0500 — the deploy blocker.** Devnet now enforces
+SIMD-0500 ("Disable deployment of SBPF-v0, -v1 and -v2"): the loader
+rejects deployments/upgrades of v0–v2 programs with `Detected
+sbpf_version required by the executable which are not enabled` /
+`InvalidAccountData`. The SBPF version is the ELF header `e_flags`
+(`0x0` = v0, `0x3` = v3). The toolchain on this VM (`anchor build` /
+platform-tools v1.52) emits v0 only — `--arch v0` builds were also
+rejected, and platform-tools v1.52's rustlib has no `sbpfv3` target
+(the v1.51 rustlib has it, but its rustc 1.84 fails the
+`unicode-segmentation` rust-version check). The working path:
+`agave-install init 4.3.0`, then `cargo-build-sbf build-sbf --arch v3`
+(Solana CLI 4.3.0), strip with `llvm-objcopy`, deploy with the 4.3.0
+`solana program deploy --use-rpc`. The deployed `.so` is
+`anchor/target/deploy/mirrormarkets_settlement.so` (v3, `e_flags 0x3`).
+The old v0 binary keeps running on devnet but can never be redeployed
+— any future program change must be built `--arch v3`.
+
+**Deploy history (program `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`,
+upgrade authority = builder `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`):**
+- `4tBfuAj7dtykPkX2yPhzWFEidGPR9qM5WUm2J4V2wSTc51dzVmDWEPS1xJN2otBsBVrtmBw2f4EarRxpnpC2U9RN`,
+  slot 529221080 — first v3 deploy (Phase 2 program).
+- `3L9Cq54QiXdTfyShKXNZwAoMhfyL4AjZVbcWvYeamFimbmuoiPqL1YKBWtahor4chPQ5gQLpro1NUtt32oj9Tt9u`,
+  slot 529221492 — `initialize_global_config` (values in §12.10 step 3).
+- `jxPHNiVxxZJJLfWzc9iKhrj3jCmLyFvgNgZPDbmndVC6juXgrdCkdx9w71Lxi66AYHN7rtaEZX6SjvqzPL3amfM`,
+  slot 529229526 — redeploy with the `read_dispute` fix (bug 3 below).
+- `2ja4PyZrBTjDFeDg67WvZspCQpE4Td6UEtCEMPeE9NJLboz8dJ1sZWfo2RYQtNQBUJ73Si6BrE6DNVT5PjkoATy1`,
+  slot 529237472 — redeploy with the refund-mint `mut` fix (bug 4 below).
+  This is the live build.
+
+**Bug 1 — ATA argument order swapped (TS client).**
+`@solana/spl-token@0.4.15` `getAssociatedTokenAddressSync` takes
+`(mint, owner)`, but the Phase 2 builders in `src/lib/predict/oracle.ts`
+called it `(owner, mint)` for every new ATA: `creator_funding_ata`,
+`refund_escrow_ata`, dispute `bond_ata`/`challenger_ata`/`creator_ata`,
+refund `escrow_ata`/`claimant_ata`, and `refundEscrowAta()` — 12 call
+sites, plus the same swap in `anchor/tests/mirrormarkets_settlement.ts`
+(17 sites) and in `tests/refund-state.test.ts`. Live symptom: the first
+`create_oracle_market` failed with `AccountNotInitialized` on
+`creator_funding_ata`, because the derived address
+(`5Qqz2VWtrQTDzR1osxzah8XteyPH2awJ1MHChaUxdUoC`) does not exist; the
+builder's real mUSDC ATA is
+`A5fiQwv14mXmroWq7zUf6t46Ue2s3Vyuoj1AwqrtAsh7`. Fix: all call sites now
+pass `(mint, owner)`. Regression: `tests/oracle-ata-derivation.test.ts`
+(5 tests) pins the derivation against the builder's real on-chain ATA
+and asserts the built challenge/resolve/refund instructions carry the
+correct ATA keys; the test fails when the swap is reintroduced
+(verified). The pre-existing call sites (`burner.ts`, `useBalances.ts`,
+`oracle.ts` YES/NO ATAs) were already correct.
+
+**Bug 2 — create exceeds the default 200k compute-unit budget.**
+The Phase 2 `create_oracle_market` CPIs into pm-AMM `initialize_market`
+(market + YES/NO mints + Metaplex metadata) and creates + funds the
+refund-escrow ATA; it consumed all 200,000 CUs and failed
+(`Program failed to complete`, metadata program out of CUs). Fix:
+`createOracleMarket` now sets a 600,000 CU limit on the create
+transaction (no extra fee on devnet — no priority fee is set).
+
+**Bug 3 — `read_dispute` rejects every real dispute (program).**
+`MarketDispute` is allocated at `LEN` 277, which assumes a 128-byte
+`evidence_uri` — but the URI is a variable-length `String`, so a real
+dispute serializes shorter than LEN and the account carries trailing
+zero padding. `read_dispute` used Borsh `try_from_slice`, which rejects
+trailing bytes, so it failed with `InvalidMarketAccount` (6016) on
+every dispute — breaking `claim_refund` and the settle dispute check.
+(The existing unit test even asserted the serialized dispute is shorter
+than LEN, but never fed a LEN-sized buffer to `read_dispute`.) Fix:
+`read_dispute` now deserializes via a Borsh reader, which reads only
+the struct's bytes and ignores the padding. Regression: Rust test
+`read_dispute_tolerates_len_padding` (16/16 total) — fails on the old
+code, passes on the fix.
+
+**Bug 4 — refund mints not `mut` (program).**
+`claim_refund` burns the claimant's YES/NO tokens, but the
+`ClaimRefund` struct declared `yes_mint`/`no_mint` without `mut`, so
+the SPL Token Burn CPI (which requires the mint writable — burning
+decreases supply) failed with `PrivilegeEscalation` / "writable
+privilege escalated" on the YES mint. Fix: both mints are now
+`#[account(mut)]`; the IDL was regenerated
+(`src/lib/predict/mirrormarkets_settlement.json`) so the TS client
+passes them writable.
+
+**Live verification results (devnet, builder + Trader A wallets).**
+- Create + seed + trade: markets A #269877938717277, B #32749069520304,
+  C #273293522773300, D #18934695331545 created (600k CU budget),
+  seeded 10 mUSDC each, 5 mUSDC YES buys verified on-chain.
+- Dispute: C challenged by the builder (bond 5 mUSDC, tx
+  `3CFVpcfCUPkC9yWsHwxraZjuwSrNsUiENahAks9LaHeURF64yPEizLt1tTML6ApGkcLvFxGPX42Yo7es6bjmEGgN`,
+  slot 529223571); D challenged by Trader A (tx
+  `2GabdGpWqbXbzQ68qg39MQNjhanRJMPpkXfbKS1oiT6E2MmEHaSMcQxDNpGUoq9MpJUnkMAac6oe8BPHw4PQEQkN`,
+  slot 529225743); D resolved Upheld by the builder/adjudicator (tx
+  `4nqyqVwxziPgW6XE5beH46rKoBAQ81gxVC8p4RFq5BWhvdw9FoPSqSxVW6FbmcMBoVLKTTRm7GDE88m7zYQA89jW`,
+  slot 529227251).
+- Refund: D claimed by Trader A — tx
+  `mGHhRrkQcHc4B6T7CosgzJHuWMhC7gRvHHSVLzEhmrcdT7tyHQm8ZHjUA2267Mtqoy2YHBsqc25kchqHYsKNkjL`,
+  slot 529237535, err null; exactly 5.0000 mUSDC paid (sole token
+  holder); A's YES balance 0 (burned), escrow ATA 0, `RefundClaim` PDA
+  exists (104 bytes); a second claim by A was rejected (claim-once
+  enforced); D's config stays `pending` (Upheld dispute blocks settle
+  forever).
+- Fallback guard: `settleTimeoutFallback` on B rejected with
+  `NoPreExpiryPrice` (6014) — the SOL push feed is fresh, so no
+  pre-expiry observation exists in the push account — and B stayed
+  `pending`. A positive live fallback is not triggerable on a fresh SOL
+  feed by design; it is covered by the anchor localnet tests.
+- Settle + claim: **BLOCKED on the missing Hermes API key.** Both the
+  Full and the devnet-partial settle paths fetch their VAA from Hermes,
+  which has required an API key since 2026-08-26; `PYTH_API_KEY` is not
+  set anywhere (`.env.local` has no such variable; the user has not
+  completed the signup at https://app.pyth.com/signup). The client
+  fails loudly (`Pyth API key not configured`) rather than falling back
+  to stale data — that behaviour was verified live on market A (config
+  stayed `pending`). The settle logic itself is covered by the Rust
+  unit tests (16/16), the TS tests (46 + 5), and the anchor localnet
+  suite (not run green in this sandbox — UDP blocker). **A live
+  Full-verification settle + claim still needs to be run once the user
+  supplies the key; until then, do not present oracle settlement as
+  fully verified end to end.**
+
+**Known limitation — `resolve_dispute` when challenger == creator.**
+`resolve_dispute` takes `challenger_ata` and `creator_ata` as separate
+mutable accounts; when the challenger IS the creator (market C — the
+builder challenged his own market), both are the same ATA and Anchor
+rejects the transaction (`ConstraintDuplicateMutableAccount`). The
+dispute stays Active and the bond is locked until the challenge window
+expires (7 days), when `expire_dispute` (which takes only
+`challenger_ata`) returns the bond. Market C is in exactly this state.
+The UI should discourage creators from challenging their own markets;
+a program fix (single payout ATA when challenger == creator) is a
+follow-up, not in this deploy.
+
+**Deploy tooling note.** The VM's egress proxy breaks wss, so the
+Solana CLI's websocket-based confirmation times out and `solana
+program deploy` / `write-buffer` report failure even when the
+transactions landed — the failed buffers were allocated but empty
+(all-zero data), and the successful deploys were confirmed by reading
+the transactions back over HTTPS. Two failed buffers and the old v0
+buffer were closed to recover ~4.6 SOL of rent; the builder balance
+after the final deploy is ~4.4 SOL. The builder keypair file used for
+signing (`/tmp/builder-keypair.json`, 0600) was shredded after the
+deploy work; the secret lives only in `.env.local`
+(`BUILDER_WALLET_SECRET`).
 
 ## Appendix — evidence log
 
