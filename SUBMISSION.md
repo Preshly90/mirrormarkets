@@ -143,11 +143,13 @@ deployed PREDICT program's `resolve_market`. Source:
 - Rehearsal trades are seeded in Supabase (2026-12-02 ~03:20 WAT) from
   the verified on-chain log via the app's own verified-trades API, and the
   QA verification round added further real trades the same night: 8 trades
-  total (Trader A ×6, Trader B ×2), 3 claims, stats recomputed. Trader A
-  shows 1/2 resolved correct, +0.53 mUSDC realised (+1.75% ROI); Trader B
-  1/1, +0.64 mUSDC (+12.9% ROI). (A's figures include the verification
-  round's deliberate losing-only claim test: 5 mUSDC in, resolved NO,
-  claimed 0.) Seeding fidelity note: in-app claim payouts are
+  total (Trader A ×6, Trader B ×2), 3 claims, stats recomputed. As of
+  2026-12-04 the live stats are: Trader A 11 trades, 4 resolved (2/4),
+  −3.96 mUSDC realised (−7.2% ROI); Trader B 1/1, +0.64 mUSDC (+12.9%
+  ROI). (A's figures include the verification round's deliberate
+  losing-only claim test: 5 mUSDC in, resolved NO, claimed 0 — four
+  resolved trades is a small sample, shown as it stands.) Seeding fidelity
+  note: in-app claim payouts are
   computed from the trades' expected token out (15,525,618 / 3,143,424
   micro), while the on-chain balance changes were 15,523,099 / 3,143,300 —
   deltas of 2,519 / 124 micro from quote-vs-actual execution, the same gap
