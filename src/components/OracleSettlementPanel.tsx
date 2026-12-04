@@ -23,7 +23,7 @@ import type { OracleMarketRow } from "@/hooks/useOracleMarket";
 export type OracleSettlementStatus =
   | "pending"
   | "settled"
-  | "refund-pending"
+  | "timeout"
   | "settlement-failed";
 
 export function oracleSettlementStatus(
@@ -34,16 +34,29 @@ export function oracleSettlementStatus(
 ): OracleSettlementStatus {
   if (status === "settled") return "settled";
   if (status === "settlement_failed") return "settlement-failed";
-  if (nowSecs >= endTs + settleTimeoutSecs) return "refund-pending";
+  if (nowSecs >= endTs + settleTimeoutSecs) return "timeout";
   return "pending";
 }
 
 const STATUS_LABEL: Record<OracleSettlementStatus, string> = {
   pending: "Pending settlement",
   settled: "Settled",
-  "refund-pending": "Refund-pending",
+  timeout: "Settlement timed out",
   "settlement-failed": "Settlement failed",
 };
+
+/**
+ * Resolve a stored asset symbol to a known Pyth feed asset. Returns null
+ * for a missing or unknown symbol — callers must render "unknown asset",
+ * never silently fall back to SOL: showing the wrong feed would mislead
+ * holders about which price settles their market.
+ */
+export function resolveOracleAsset(
+  symbol: string | null | undefined,
+): OracleAsset | null {
+  if (!symbol) return null;
+  return symbol in PYTH_FEEDS ? (symbol as OracleAsset) : null;
+}
 
 function formatUsd(value6dp: bigint | number): string {
   return `$${fromTarget6dp(value6dp).toLocaleString(undefined, {
@@ -80,8 +93,11 @@ export function OracleSettlementPanel({
   const [livePrice, setLivePrice] = useState<PushFeedPrice | null>(null);
   const [livePriceAge, setLivePriceAge] = useState<number | null>(null);
 
-  const asset = (chainConfig?.assetSymbol ?? row?.asset_symbol ?? "SOL") as OracleAsset;
-  const feed = PYTH_FEEDS[asset] ?? PYTH_FEEDS.SOL;
+  const asset = resolveOracleAsset(
+    chainConfig?.assetSymbol ?? row?.asset_symbol,
+  );
+  const feed = asset ? PYTH_FEEDS[asset] : null;
+  const assetLabel = asset ?? "unknown asset";
   const status = chainConfig?.status ?? row?.status ?? "pending";
   const target6dp = chainConfig
     ? chainConfig.targetPrice6dp
@@ -103,7 +119,7 @@ export function OracleSettlementPanel({
   const settleSignature = chainConfig?.settleSignature ?? row?.settle_signature ?? null;
 
   useEffect(() => {
-    if (settled) return;
+    if (!asset || settled) return;
     let cancelled = false;
     const load = () => {
       void fetchPushFeedPrice(getConnection(), asset)
@@ -158,25 +174,34 @@ export function OracleSettlementPanel({
       <dl className="grid gap-3 sm:grid-cols-2">
         <div>
           <dt className="text-slate-500">Price feed</dt>
-          <dd className="mt-0.5 font-semibold text-slate-100">
-            {asset}/USD ·{" "}
-            <a
-              href={feed.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="font-mono text-xs text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
-            >
-              {shortFeedId(feed.feedId)} ↗
-            </a>
-          </dd>
-          <dd className="mt-0.5 text-xs text-slate-400">
-            Receiver program <AccountLink address={PYTH_RECEIVER_PROGRAM_ID.toBase58()} />
-          </dd>
+          {feed ? (
+            <>
+              <dd className="mt-0.5 font-semibold text-slate-100">
+                {asset}/USD ·{" "}
+                <a
+                  href={feed.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-mono text-xs text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:text-sky-300"
+                >
+                  {shortFeedId(feed.feedId)} ↗
+                </a>
+              </dd>
+              <dd className="mt-0.5 text-xs text-slate-400">
+                Receiver program <AccountLink address={PYTH_RECEIVER_PROGRAM_ID.toBase58()} />
+              </dd>
+            </>
+          ) : (
+            <dd className="mt-0.5 font-semibold text-amber-300">
+              Unknown asset — no Pyth feed. The settlement price for this
+              market cannot be shown.
+            </dd>
+          )}
         </div>
         <div>
           <dt className="text-slate-500">Target &amp; expiry</dt>
           <dd className="mt-0.5 font-semibold text-slate-100">
-            YES wins if {asset} is {OPERATOR_LABELS[operator]} {formatUsd(target6dp)}
+            YES wins if {assetLabel} is {OPERATOR_LABELS[operator]} {formatUsd(target6dp)}
           </dd>
           <dd className="mt-0.5 text-xs text-slate-400">
             Expires {new Date(endTs * 1000).toLocaleString()}
@@ -206,19 +231,21 @@ export function OracleSettlementPanel({
           <p className="font-semibold text-slate-200">Live Pyth price (display-only)</p>
           <p className="mt-1 text-slate-400">
             {livePriceUsd !== null && livePrice
-              ? `${asset} $${livePriceUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 })} · confidence ±$${(Number(livePrice.confRaw) * 10 ** livePrice.expo).toFixed(4)} (${confPct(livePrice.confRaw, livePrice.priceRaw).toFixed(2)}% of price) · published ${new Date(livePrice.publishTime * 1000).toLocaleTimeString()}${livePriceAge !== null ? ` (${livePriceAge}s ago)` : ""}`
+              ? `${assetLabel} $${livePriceUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 8 })} · confidence ±$${(Number(livePrice.confRaw) * 10 ** livePrice.expo).toFixed(4)} (${confPct(livePrice.confRaw, livePrice.priceRaw).toFixed(2)}% of price) · published ${new Date(livePrice.publishTime * 1000).toLocaleTimeString()}${livePriceAge !== null ? ` (${livePriceAge}s ago)` : ""}`
               : "Live price unavailable right now — the settlement price is read from the Pyth oracle at settle time, not from this display."}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Display-only: this price does not settle the market. Settlement posts a fresh
             Hermes-signed update and the program verifies it on-chain.
           </p>
-          {settleStatus === "refund-pending" ? (
+          {settleStatus === "timeout" ? (
             <p className="mt-2 font-semibold text-amber-300">
-              Settlement timeout reached with no valid observation — the timeout fallback
-              can now settle from the last pre-expiry push price. If no observation exists
-              at all, the market stays unsettled: holders can still recover funds with
-              redeem_pair (1 YES + 1 NO → 1 mUSDC).
+              Settlement timeout reached with no valid observation yet — the
+              timeout fallback can now settle from the last pre-expiry push
+              price. If no observation exists at all, the market stays
+              unsettled and there is no refund: the only recovery is
+              redeem_pair, which needs a YES and a NO token together
+              (1 YES + 1 NO → 1 mUSDC) and does not refund one-sided holders.
             </p>
           ) : null}
         </div>
@@ -227,7 +254,9 @@ export function OracleSettlementPanel({
       {settleStatus === "settlement-failed" ? (
         <p className="font-semibold text-amber-300">
           Settlement failed and no observation could be found. The market cannot be
-          resolved — recover funds with redeem_pair (1 YES + 1 NO → 1 mUSDC).
+          resolved and there is no refund — the only recovery is redeem_pair
+          (1 YES + 1 NO → 1 mUSDC), which needs both sides together and does
+          not refund one-sided holders.
         </p>
       ) : null}
 
@@ -235,7 +264,7 @@ export function OracleSettlementPanel({
         <p className="font-semibold text-slate-200">How this market is resolved</p>
         <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-400">
           <li>
-            YES wins if the Pyth {asset}/USD price is {OPERATOR_LABELS[operator]}{" "}
+            YES wins if the Pyth {assetLabel}/USD price is {OPERATOR_LABELS[operator]}{" "}
             {formatUsd(target6dp)}; otherwise NO wins. The rule was fixed when the market
             was created and cannot change.
           </li>

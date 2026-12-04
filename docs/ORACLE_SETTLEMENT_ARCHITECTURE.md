@@ -370,7 +370,7 @@ Market detail page (oracle markets only):
 - Oracle provider + feed info: "Settled by Pyth Network" + feed ID (shortened, link to the Pyth feed page) + receiver program.
 - Target price and expiry (from the immutable config).
 - Oracle observation panel: observed price, publish timestamp, confidence interval (and conf/price %), exponent — shown once settled; before settlement, the live Pyth price (Hermes, display-only, labelled as such).
-- Settlement status pill: `Pending settlement` / `Settled` / `Refund-pending` (timeout reached, fallback available) / `Settlement failed` (fallback exhausted — redeem_pair exit shown).
+- Settlement status pill: `Pending settlement` / `Settled` / `Settlement timed out` (timeout reached; the fallback may still settle from the last pre-expiry push price, otherwise the market stays unsettled — there is no refund, only redeem_pair pair-recovery) / `Settlement failed` (no observation — redeem_pair pair-recovery only, not a refund for one-sided holders).
 - Winning outcome + settlement transaction link (Solscan devnet, from `settle_signature`).
 - "How this market is resolved" explainer: the operator rule in plain language, the observation window, the staleness/confidence limits, the fallback rule, and the statement that no one — not the creator, not the team — can change the outcome after creation. Link to the settlement program ID and the config account.
 
@@ -398,7 +398,7 @@ Anchor tests on localnet (validator with the pm-AMM program + wrapper deployed; 
 | 9 | Settlement before expiry | `settle` called with `now < end_ts` | Rejected (`MarketNotExpired`) |
 | 10 | Duplicate settlement | `settle` twice on the same market | Second call rejected (`MarketAlreadyResolved`); single `SettlementEvent` |
 | 11 | Unauthorized settlement override | Attacker tries to change `final_outcome` / re-settle / call `set_paused` / `claim_creator_fees` as non-creator | All rejected; no instruction writes outcome except `settle`/fallback |
-| 12 | Oracle outage + refund handling | No valid observation through `settle_timeout_secs`; then fallback with the last pre-expiry push price; plus the no-price-at-all case | Fallback settles with `fallback: true` and a distinguishable event; no-price case stays `Pending` and `redeem_pair` still works |
+| 12 | Oracle outage + timeout handling | No valid observation through `settle_timeout_secs`; then fallback with the last pre-expiry push price; plus the no-price-at-all case | Fallback settles with `fallback: true` and a distinguishable event; no-price case stays unsettled (status `Settlement timed out`), no refund exists, `redeem_pair` pair-recovery still works |
 | 13 | Correct payout + redemption | After a YES settlement, a YES holder claims; a NO holder claims (pays 0) | `claim_winnings` pays 1 mUSDC per winning token; losing side pays 0; vault solvency holds |
 | 14 | Preservation of positions after settlement | Positions (YES/NO balances, cost basis) read before and after settle; `stats/recompute` run after settle | Balances unchanged by settlement itself; only `claim_winnings` changes them; stats match the on-chain outcome |
 
