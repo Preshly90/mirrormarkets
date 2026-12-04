@@ -82,8 +82,11 @@ export default function TraderProfilePage({
    * original buy behind this position, then open the same review-and-sign
    * CopyModal the /copy page uses — the follower reviews a FRESH quote and
    * signs manually, exactly like a normal copy opportunity. The POST is
-   * SIWS-gated (Worker A's contract): 201 with an opportunity shaped like
-   * a GET entry; a 400 carries a clear error message, shown inline.
+   * SIWS-gated: 201 with a fresh opportunity, or 200 with the existing
+   * pending/approved one (the record route auto-creates one for every
+   * follower with enabled settings, so the existing one is the common
+   * case) — both shaped like a GET entry; a 4xx carries a clear error
+   * message, shown inline.
    */
   async function copyPosition(position: LeaderPosition) {
     setCopyError(null);

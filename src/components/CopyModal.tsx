@@ -33,8 +33,13 @@ import { Disclaimer } from "@/components/Disclaimer";
  * - A FRESH quote is fetched at review time — never the leader's quote.
  * - The follower signs their OWN wallet tx; funds never move between wallets.
  * - Rejects over-limit / over-balance / expired / already-executed copies.
- * - After confirmation: POSTs to /api/trades/record and /api/copy/execute
- *   (best-effort — a missing API never hides a confirmed on-chain trade).
+ * - After confirmation: POSTs to /api/trades/record and /api/copy/execute.
+ *   The "confirmed" panel only appears once /api/copy/execute has flipped
+ *   the copy event to executed. A failed execute shows an honest
+ *   "record still pending" panel with a retry instead of a false success
+ *   (the demo video's first execute call left the event pending while the
+ *   modal already said confirmed, because "done" was set before the POSTs
+ *   and their result was discarded).
  */
 export function CopyModal({
   open,
@@ -54,11 +59,16 @@ export function CopyModal({
   onExecuted?: () => void;
 }) {
   const { client, publicKey, balances, refresh } = useWallet();
-  const [phase, setPhase] = useState<"review" | "signing" | "verifying" | "done">("review");
+  const [phase, setPhase] = useState<
+    "review" | "signing" | "verifying" | "confirming" | "record-pending" | "done"
+  >("review");
   const [error, setError] = useState<string | null>(null);
   const [signature, setSignature] = useState<string | null>(null);
   const [executedQuote, setExecutedQuote] = useState<TradeQuote | null>(null);
-  const [recordNote, setRecordNote] = useState<string | null>(null);
+  // Server error from /api/copy/execute when the swap landed on-chain but
+  // the copy event is still pending; shown with a retry in that panel.
+  const [executeError, setExecuteError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
 
   const evaluation = useMemo(
     () =>
@@ -104,7 +114,34 @@ export function CopyModal({
 
   if (!open) return null;
 
-  async function postJson(path: string, body: Record<string, unknown>) {
+  // Shared by the confirmed panel and the record-pending panel: the
+  // on-chain facts of the follower's swap (same in both states).
+  const tradeSummary =
+    signature && executedQuote ? (
+      <dl className="mt-2 space-y-1 text-sm">
+        <div className="flex justify-between gap-4">
+          <dt className="text-slate-400">Copied</dt>
+          <dd className="tabular font-semibold text-slate-100">
+            {formatMusdc(executedQuote.outMicro)} {opportunity.side.toUpperCase()} tokens
+          </dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-slate-400">Paid</dt>
+          <dd className="tabular text-slate-200">{formatMusdc(executedQuote.amountInMicro)}</dd>
+        </div>
+        <div className="flex justify-between gap-4">
+          <dt className="text-slate-400">Transaction (yours)</dt>
+          <dd>
+            <TxLink signature={signature} />
+          </dd>
+        </div>
+      </dl>
+    ) : null;
+
+  async function postJson(
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
       // Write endpoints require a SIWS session (Finding 3): send the
       // stored session token for this wallet when one exists. Without it
@@ -118,17 +155,30 @@ export function CopyModal({
         },
         body: JSON.stringify(body),
       });
-      return res.ok;
+      if (res.ok) return { ok: true };
+      let error: string | undefined;
+      try {
+        const data = (await res.json()) as { error?: unknown };
+        if (typeof data.error === "string") error = data.error;
+      } catch {
+        // Non-JSON error body — fall through to the status message.
+      }
+      return { ok: false, error: error ?? `Server returned ${res.status}.` };
     } catch {
-      return false;
+      return { ok: false, error: "Network error reaching the server." };
     }
   }
 
   async function completeCopy(sig: string, fresh: TradeQuote) {
     setSignature(sig);
     setExecutedQuote(fresh);
-    setPhase("done");
-    const recorded = await postJson("/api/trades/record", {
+    // The confirmed panel only renders once /api/copy/execute has flipped
+    // the event to executed (see the "done" phase below). Until then the
+    // modal shows "confirming" — a failed execute must never look like a
+    // confirmed copy.
+    setPhase("confirming");
+    setExecuteError(null);
+    await postJson("/api/trades/record", {
       signature: sig,
       walletAddress: publicKey?.toBase58(),
       marketId: market?.marketId,
@@ -146,18 +196,42 @@ export function CopyModal({
       followerSignature: sig,
       executedAmountMicro: fresh.amountInMicro,
     });
-    if (!recorded || !executed) {
-      setRecordNote(
-        "Copy confirmed on-chain, but the server recording endpoint did not accept it yet (API may not be deployed). The Solscan link above is the proof.",
-      );
+    if (executed.ok) {
+      setPhase("done");
+      await refresh();
+      onExecuted?.();
+      return;
     }
+    // The swap itself landed on-chain (verified above), but the copy event
+    // is still pending — show that honestly, with a retry that re-posts
+    // only /api/copy/execute (idempotent: the trade is already recorded).
+    setExecuteError(executed.error ?? "The copy recording endpoint did not accept it.");
+    setPhase("record-pending");
     await refresh();
-    onExecuted?.();
+  }
+
+  async function retryExecute() {
+    if (!signature || !executedQuote) return;
+    setRetrying(true);
+    setExecuteError(null);
+    const executed = await postJson("/api/copy/execute", {
+      copyEventId: opportunity.id,
+      followerSignature: signature,
+      executedAmountMicro: executedQuote.amountInMicro,
+    });
+    setRetrying(false);
+    if (executed.ok) {
+      setPhase("done");
+      await refresh();
+      onExecuted?.();
+      return;
+    }
+    setExecuteError(executed.error ?? "The copy recording endpoint did not accept the retry.");
   }
 
   async function execute() {
     setError(null);
-    setRecordNote(null);
+    setExecuteError(null);
     if (!client || !publicKey) {
       setError("No wallet connected.");
       return;
@@ -257,25 +331,7 @@ export function CopyModal({
         {phase === "done" && signature && executedQuote ? (
           <div className="mt-4 rounded-xl border border-green-400/40 bg-green-400/5 p-4">
             <p className="font-semibold text-green-300">Copy confirmed on-chain ✓</p>
-            <dl className="mt-2 space-y-1 text-sm">
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate-400">Copied</dt>
-                <dd className="tabular font-semibold text-slate-100">
-                  {formatMusdc(executedQuote.outMicro)} {opportunity.side.toUpperCase()} tokens
-                </dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate-400">Paid</dt>
-                <dd className="tabular text-slate-200">{formatMusdc(executedQuote.amountInMicro)}</dd>
-              </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-slate-400">Transaction (yours)</dt>
-                <dd>
-                  <TxLink signature={signature} />
-                </dd>
-              </div>
-            </dl>
-            {recordNote ? <p className="mt-2 text-xs leading-relaxed text-amber-300">{recordNote}</p> : null}
+            {tradeSummary}
             <button
               type="button"
               onClick={onClose}
@@ -283,6 +339,44 @@ export function CopyModal({
             >
               Done
             </button>
+          </div>
+        ) : phase === "record-pending" && signature && executedQuote ? (
+          <div className="mt-4 rounded-xl border border-amber-400/40 bg-amber-400/5 p-4">
+            <p className="font-semibold text-amber-300">Copy sent on-chain — record still pending</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-200">
+              Your swap landed on-chain, but the copy event is still pending — the server
+              did not confirm the copy record yet. Your funds are not at risk: retry the
+              recording, or close and retry later from the leader&apos;s positions.
+            </p>
+            {tradeSummary}
+            {executeError ? (
+              <p className="mt-2 text-xs leading-relaxed text-red-300">{executeError}</p>
+            ) : null}
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => void retryExecute()}
+                className="min-h-[44px] rounded-lg bg-green-500 px-4 py-2.5 font-semibold text-white disabled:opacity-50 hover:bg-green-600"
+              >
+                {retrying ? "Retrying…" : "Retry recording"}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-500/30 px-4 py-2.5 text-slate-200"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : phase === "confirming" ? (
+          <div className="mt-4 rounded-xl border border-slate-500/20 bg-[#0A1128] p-4">
+            <p className="font-semibold text-slate-100">Confirming your copy…</p>
+            <p className="mt-2 text-sm leading-relaxed text-slate-400">
+              Your swap is confirmed on-chain. Recording the copy now — this usually takes a
+              few seconds.
+            </p>
           </div>
         ) : (
           <>

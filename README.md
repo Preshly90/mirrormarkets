@@ -90,7 +90,7 @@ used: `npx tsx scripts/fund-from-builder.ts`,
 npm install
 cp .env.example .env.local   # fill in Supabase when you have a project (optional)
 npm run dev                  # http://localhost:3000
-npm test                     # 593 tests in 45 files (units, copy engine, metrics, quotes, validation, claims, settings sync, oracle settlement panel, auth, trade ledger, settlement indexer, receipts, backfill, portfolio PnL, site cleanup, copy open positions)
+npm test                     # 604 tests in 45 files (units, copy engine, metrics, quotes, validation, claims, settings sync, oracle settlement panel, auth, trade ledger, settlement indexer, receipts, backfill, portfolio PnL, site cleanup, copy open positions)
 npm run build
 ```
 

@@ -30,6 +30,12 @@ const fakeDb = vi.hoisted(() => ({
   // The conditional event update returns a row when true, null when false
   // (another request already consumed the event).
   updateReturnsRow: true,
+  // Re-read after a no-row update returns this event instead of `event`
+  // (a concurrent request flipped it); null keeps returning `event`.
+  eventAfterUpdate: null as Record<string, unknown> | null,
+  copyEventReads: 0,
+  // fetchMarket throws this many times before answering (transient RPC).
+  fetchMarketThrows: 0,
   insertTradeError: null as { code: string; message: string } | null,
   insertedTrades: [] as Record<string, unknown>[],
   insertedEvents: [] as Record<string, unknown>[],
@@ -101,6 +107,13 @@ vi.mock("@/lib/supabase/server", async (importOriginal) => {
       }
       switch (this.table) {
         case "copy_events":
+          // The route reads the event once up front and, only when the
+          // conditional update matched no row, re-reads it to check whether
+          // a concurrent request flipped it meanwhile.
+          fakeDb.copyEventReads += 1;
+          if (fakeDb.copyEventReads > 1 && fakeDb.eventAfterUpdate) {
+            return { data: fakeDb.eventAfterUpdate, error: null };
+          }
           return { data: fakeDb.event, error: null };
         case "profiles":
           return {
@@ -132,8 +145,8 @@ vi.mock("@/lib/supabase/server", async (importOriginal) => {
   return { ...actual, getServiceClient: () => fakeClient };
 });
 
-vi.mock("@/lib/predict/verify", () => ({
-  verifyTransaction: vi.fn(async (...args: unknown[]) => {
+vi.mock("@/lib/predict/verify", () => {
+  const verifyTransaction = vi.fn(async (...args: unknown[]) => {
     fakeDb.verifyCalls.push(args);
     // Verified on-chain deltas for the 2.5 mUSDC follower buy: 4m YES
     // tokens out (the mock's fixed executed amount in BODY below).
@@ -149,8 +162,39 @@ vi.mock("@/lib/predict/verify", () => ({
         txFeeLamports: 5000,
       },
     };
-  }),
-}));
+  });
+  // Mirror the real helper's contract (tests/verify.test.ts): only the
+  // transient cases are retried ("Transaction not found" / "RPC error
+  // fetching tx"); a definitive mismatch fails fast. No sleeping in tests.
+  const verifyTransactionWithRetry = vi.fn(
+    async (
+      _connection: unknown,
+      signature: string,
+      opts: Record<string, unknown>,
+      retryOpts?: { attempts?: number },
+    ) => {
+      const attempts = retryOpts?.attempts ?? 8;
+      let last: { ok: boolean; error?: string } = {
+        ok: false,
+        error: "Transaction not found on devnet",
+      };
+      for (let i = 0; i < attempts; i++) {
+        const result = (await verifyTransaction(_connection, signature, opts)) as {
+          ok: boolean;
+          error?: string;
+        };
+        if (result.ok) return result;
+        const err = result.error ?? "";
+        const transient =
+          err === "Transaction not found on devnet" || err.startsWith("RPC error fetching tx:");
+        if (!transient) return result;
+        last = result;
+      }
+      return last;
+    },
+  );
+  return { verifyTransaction, verifyTransactionWithRetry };
+});
 
 vi.mock("@/lib/solana/connection", () => ({
   getConnection: () => ({}),
@@ -159,7 +203,13 @@ vi.mock("@/lib/solana/connection", () => ({
 vi.mock("@/lib/predict/client", () => ({
   getReadOnlyClient: () => ({
     marketPda: (id: number) => `pda-${id}`,
-    fetchMarket: async () => ({}),
+    fetchMarket: async () => {
+      if (fakeDb.fetchMarketThrows > 0) {
+        fakeDb.fetchMarketThrows -= 1;
+        throw new Error("429 Too Many Requests");
+      }
+      return {};
+    },
   }),
 }));
 
@@ -257,6 +307,9 @@ describe("POST /api/copy/execute — Finding 1 idempotency", () => {
       { proposed_amount_micro: 2_500_000, executed_amount_micro: null, status: "pending" },
     ];
     fakeDb.updateReturnsRow = true;
+    fakeDb.eventAfterUpdate = null;
+    fakeDb.copyEventReads = 0;
+    fakeDb.fetchMarketThrows = 0;
     fakeDb.insertTradeError = null;
     fakeDb.insertedTrades = [];
     fakeDb.insertedEvents = [];
@@ -384,6 +437,9 @@ describe("POST /api/copy/execute — Finding 5 server-side caps", () => {
       { proposed_amount_micro: 2_500_000, executed_amount_micro: null, status: "pending" },
     ];
     fakeDb.updateReturnsRow = true;
+    fakeDb.eventAfterUpdate = null;
+    fakeDb.copyEventReads = 0;
+    fakeDb.fetchMarketThrows = 0;
     fakeDb.insertTradeError = null;
     fakeDb.insertedTrades = [];
     fakeDb.updatedEvents = [];
@@ -483,6 +539,9 @@ describe("POST /api/copy/execute — Finding 3 auth", () => {
       { proposed_amount_micro: 2_500_000, executed_amount_micro: null, status: "pending" },
     ];
     fakeDb.updateReturnsRow = true;
+    fakeDb.eventAfterUpdate = null;
+    fakeDb.copyEventReads = 0;
+    fakeDb.fetchMarketThrows = 0;
     fakeDb.insertTradeError = null;
     fakeDb.insertedTrades = [];
     fakeDb.updatedEvents = [];
@@ -499,5 +558,137 @@ describe("POST /api/copy/execute — Finding 3 auth", () => {
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error?: string };
     expect(body.error).toMatch(/follower wallet/);
+  });
+});
+
+describe("POST /api/copy/execute — transient RPC failures (demo-video regression)", () => {
+  beforeEach(() => {
+    fakeDb.event = freshEvent();
+    fakeDb.followerWallet = FOLLOWER;
+    fakeDb.leaderTrade = {
+      id: "trade-leader",
+      side: "yes",
+      direction: "usdcToYes",
+      price_bps: 5000,
+    };
+    fakeDb.existingTrade = null;
+    fakeDb.settings = freshSettings();
+    fakeDb.marketCategory = "Crypto";
+    fakeDb.exposureEvents = [
+      { proposed_amount_micro: 2_500_000, executed_amount_micro: null, status: "pending" },
+    ];
+    fakeDb.updateReturnsRow = true;
+    fakeDb.eventAfterUpdate = null;
+    fakeDb.copyEventReads = 0;
+    fakeDb.fetchMarketThrows = 0;
+    fakeDb.insertTradeError = null;
+    fakeDb.insertedTrades = [];
+    fakeDb.insertedEvents = [];
+    fakeDb.updatedEvents = [];
+    fakeDb.verifyCalls = [];
+  });
+
+  it("reproduces the demo-video sequence: trade already recorded, first verify attempt misses the just-landed tx, one call still flips the event", async () => {
+    // The modal verified client-side, /api/trades/record already stored
+    // the trade, then the first /api/copy/execute left the event pending
+    // while the modal showed confirmed; an identical retry flipped it.
+    // Root cause: the route verified on-chain with a single-shot fetch,
+    // so a not-yet-indexed tx (or a 429) 400'd before the flip ever ran.
+    fakeDb.existingTrade = matchingTrade();
+    vi.mocked(verifyTransaction).mockImplementationOnce(async (...args: unknown[]) => {
+      fakeDb.verifyCalls.push(args);
+      return { ok: false, error: "Transaction not found on devnet" };
+    });
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { event?: { status?: string }; trade?: { id?: string } };
+    expect(body.event?.status).toBe("executed");
+    expect(body.trade?.id).toBe("trade-follower");
+    // The transient failure was retried inside this one call.
+    expect(fakeDb.verifyCalls).toHaveLength(2);
+    // No duplicate trade row for the already-recorded signature.
+    expect(fakeDb.insertedTrades).toHaveLength(0);
+    expect(fakeDb.updatedEvents).toHaveLength(1);
+  });
+
+  it("retries a transient RPC error while verifying", async () => {
+    vi.mocked(verifyTransaction).mockImplementationOnce(async (...args: unknown[]) => {
+      fakeDb.verifyCalls.push(args);
+      return { ok: false, error: "RPC error fetching tx: 429 Too Many Requests" };
+    });
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(200);
+    expect(fakeDb.verifyCalls).toHaveLength(2);
+    expect(fakeDb.updatedEvents).toHaveLength(1);
+  });
+
+  it("fails fast (no retry) on a definitive verification mismatch", async () => {
+    vi.mocked(verifyTransaction).mockImplementationOnce(async (...args: unknown[]) => {
+      fakeDb.verifyCalls.push(args);
+      return {
+        ok: false,
+        error:
+          "Swap amount_in mismatch: transaction swapped 1 micro-units, submitted amountMicro was 2500000.",
+      };
+    });
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/verification failed/);
+    // A definitive failure cannot be fixed by retrying.
+    expect(fakeDb.verifyCalls).toHaveLength(1);
+    expect(fakeDb.updatedEvents).toHaveLength(0);
+  });
+
+  it("retries a transient market-fetch failure instead of reporting the market missing", async () => {
+    fakeDb.fetchMarketThrows = 1;
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { event?: { status?: string } };
+    expect(body.event?.status).toBe("executed");
+    expect(fakeDb.updatedEvents).toHaveLength(1);
+  });
+
+  it("returns the executed event (not 409) when a concurrent request flipped it first", async () => {
+    // The conditional update matched no row because a concurrent execute
+    // already consumed the event with this exact signature and amount.
+    fakeDb.updateReturnsRow = false;
+    fakeDb.eventAfterUpdate = {
+      ...freshEvent(),
+      status: "executed",
+      executed_amount_micro: 2_500_000,
+      follower_signature: "sig-follower",
+    };
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      event?: { status?: string; follower_signature?: string };
+      trade?: { id?: string };
+    };
+    expect(body.event?.status).toBe("executed");
+    expect(body.event?.follower_signature).toBe("sig-follower");
+    expect(body.trade).toBeDefined();
+  });
+
+  it("still reports 409 when the re-read shows the event was consumed differently", async () => {
+    // Update matched no row and the event is NOT executed with this
+    // signature — a genuine conflict, not the race above.
+    fakeDb.updateReturnsRow = false;
+    fakeDb.eventAfterUpdate = {
+      ...freshEvent(),
+      status: "executed",
+      executed_amount_micro: 2_500_000,
+      follower_signature: "sig-someone-else",
+    };
+
+    const res = await postExecute(BODY);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/already consumed/);
   });
 });

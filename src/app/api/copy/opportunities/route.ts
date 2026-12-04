@@ -11,6 +11,8 @@
 import type { NextRequest } from "next/server";
 import { PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/supabase/types";
 import { getConnection } from "@/lib/solana/connection";
 import { getReadOnlyClient } from "@/lib/predict/client";
 import { categorizeMarket } from "@/lib/predict/markets";
@@ -144,6 +146,101 @@ async function followerMusdcBalanceMicro(
   }
 }
 
+/** One copy_events row as the duplicate lookup returns it. */
+type ExistingEventRow = {
+  id: string;
+  leader_trade_id: string;
+  market_id: number;
+  proposed_amount_micro: number;
+  status: string;
+  created_at: string;
+};
+
+/**
+ * The existing pending/approved/executed event for a leader trade +
+ * follower, if any. Returns { event, error } — error is a message string
+ * when the lookup itself failed (500), not when nothing exists.
+ */
+async function lookupExistingEvent(
+  sb: SupabaseClient<Database>,
+  leaderTradeId: string,
+  followerId: string,
+): Promise<{ event: ExistingEventRow | null; error: string | null }> {
+  const { data, error } = await sb
+    .from("copy_events")
+    .select("id, leader_trade_id, market_id, proposed_amount_micro, status, created_at")
+    .eq("leader_trade_id", leaderTradeId)
+    .eq("follower_id", followerId)
+    .in("status", ["pending", "approved", "executed"])
+    .maybeSingle();
+  if (error) return { event: null, error: `Copy event lookup failed: ${error.message}` };
+  return { event: (data as ExistingEventRow | null) ?? null, error: null };
+}
+
+/** Shape an existing event exactly like a fresh create's opportunity. */
+function shapeOpportunity(
+  event: ExistingEventRow,
+  leaderTrade: { side: string; amount_micro: number; wallet_address: string },
+  marketName: string,
+  leaderProfile: { username: string | null; display_name: string | null } | null,
+) {
+  return {
+    event: {
+      id: event.id,
+      leader_trade_id: event.leader_trade_id,
+      market_id: event.market_id,
+      proposed_amount_micro: event.proposed_amount_micro,
+      status: event.status,
+      created_at: event.created_at,
+    },
+    leaderTrade: {
+      side: leaderTrade.side,
+      amount_micro: leaderTrade.amount_micro,
+      wallet_address: leaderTrade.wallet_address,
+    },
+    market: { name: marketName },
+    leader: leaderProfile
+      ? { username: leaderProfile.username, display_name: leaderProfile.display_name }
+      : null,
+  };
+}
+
+/**
+ * Answer a POST with an already-existing event: pending/approved events
+ * are returned (200) so the caller can open the review modal on them;
+ * an executed event is already copied, so the caller gets a clear 409.
+ * The leader profile is looked up for the same shaped response a fresh
+ * create returns.
+ */
+async function respondWithExistingEvent(
+  sb: SupabaseClient<Database>,
+  event: ExistingEventRow,
+  leaderTrade: { side: string; amount_micro: number; wallet_address: string },
+  leaderId: string,
+  marketName: string,
+) {
+  if (event.status === "executed") {
+    return err("You have already copied this trade.", 409);
+  }
+  const { data: leaderProfile } = await sb
+    .from("profiles")
+    .select("username, display_name")
+    .eq("id", leaderId)
+    .maybeSingle();
+  return json(
+    {
+      opportunity: shapeOpportunity(
+        event,
+        leaderTrade,
+        marketName,
+        (leaderProfile as { username: string | null; display_name: string | null } | null) ??
+          null,
+      ),
+    },
+    200,
+  );
+}
+
 /**
  * POST /api/copy/opportunities — create a pending copy opportunity for a
  * leader trade that is ALREADY OPEN (a position the leader holds), so a
@@ -165,12 +262,24 @@ async function followerMusdcBalanceMicro(
  * still open (resolved = false and end_ts in the future) — a missing
  * markets row is indexed from the chain first, the way /api/trades/record
  * does it; (4) the follower has ENABLED copy settings for this leader;
- * (5) sizing via the copy engine — rejected below the minimum trade, or
+ * (5) idempotency: an existing pending/approved event for this leader
+ * trade + follower is RETURNED (200, shaped exactly like a fresh create)
+ * instead of rejected — /api/trades/record auto-creates such an event for
+ * every follower with enabled settings when the leader trade is recorded,
+ * so rejecting it would fail the button exactly for the follower who
+ * already follows with settings on. An executed event is different: the
+ * trade is already copied, so the caller gets a clear 409 ("You have
+ * already copied this trade."), not a raw duplicate error. The lookup sits
+ * after the settings check so disabled settings still reject, but before
+ * sizing: the existing event was sized when it was created, and re-sizing
+ * now would count the event against its own exposure and could reject it.
+ * (6) sizing via the copy engine — rejected below the minimum trade, or
  * above the follower's on-chain mUSDC balance when that balance is
- * readable; (6) no duplicate pending/approved/executed event for this
- * leader trade + follower.
+ * readable; then the insert, whose 23505 race guard re-reads and returns
+ * the event another request just created instead of erroring.
  *
- * On success: 201 with { opportunity } shaped exactly like one GET entry.
+ * On success: 201 with { opportunity } shaped exactly like one GET entry;
+ * on an existing pending/approved event: 200 with the same shape.
  * No migration: copy_events already carries every column this insert
  * needs (leader_trade_id, follower_id, leader_id, market_id,
  * proposed_amount_micro, status, idempotency_key).
@@ -299,7 +408,24 @@ export async function POST(req: NextRequest) {
     return err("Copy settings have an invalid copy_ratio_bps.", 500);
   }
 
-  // (5) Sizing via the copy engine, with the execute route's exposure
+  // (5) Idempotency: /api/trades/record auto-creates a pending event for
+  // every follower with enabled settings when the leader trade is recorded,
+  // so the common case is that one already exists — return it (200) so
+  // the button opens the review modal on it. An executed event is already
+  // copied: a clear 409, not a raw duplicate error. Sizing is skipped
+  // here: the event was sized when created, and re-sizing would count it
+  // against its own exposure.
+  const { event: existing, error: duplicateError } = await lookupExistingEvent(
+    sb,
+    leaderTrade.id,
+    followerId,
+  );
+  if (duplicateError) return err(duplicateError, 500);
+  if (existing) {
+    return respondWithExistingEvent(sb, existing, leaderTrade, leaderId, marketName);
+  }
+
+  // (6) Sizing via the copy engine, with the execute route's exposure
   // definition. Rejected below the minimum trade, or above the follower's
   // on-chain mUSDC balance when that balance is readable.
   const { data: followerEvents, error: exposureError } = await sb
@@ -337,19 +463,6 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // (6) Duplicate check: one opportunity per leader trade + follower.
-  const { data: existing, error: duplicateError } = await sb
-    .from("copy_events")
-    .select("id")
-    .eq("leader_trade_id", leaderTrade.id)
-    .eq("follower_id", followerId)
-    .in("status", ["pending", "approved", "executed"])
-    .maybeSingle();
-  if (duplicateError) return err(`Copy event lookup failed: ${duplicateError.message}`, 500);
-  if (existing) {
-    return err("A copy opportunity already exists for this leader trade.", 400);
-  }
-
   // Insert exactly one pending event, with the same columns (and the same
   // "<leader_trade_id>:<follower_id>" idempotency key) the record_trade
   // RPC uses for its proposals.
@@ -368,7 +481,18 @@ export async function POST(req: NextRequest) {
     .single();
   if (insertError) {
     if (insertError.code === "23505") {
-      // A concurrent request created it first.
+      // A concurrent request created it first: re-read and return it
+      // (200 for pending/approved, 409 if already executed) instead of
+      // erroring on a duplicate the caller did nothing wrong to hit.
+      const { event: raced, error: raceLookupError } = await lookupExistingEvent(
+        sb,
+        leaderTrade.id,
+        followerId,
+      );
+      if (raceLookupError) return err(raceLookupError, 500);
+      if (raced) {
+        return respondWithExistingEvent(sb, raced, leaderTrade, leaderId, marketName);
+      }
       return err("A copy opportunity already exists for this leader trade.", 400);
     }
     return err(`Could not create copy opportunity: ${insertError.message}`, 500);
@@ -383,25 +507,13 @@ export async function POST(req: NextRequest) {
 
   return json(
     {
-      opportunity: {
-        event: {
-          id: inserted.id,
-          leader_trade_id: inserted.leader_trade_id,
-          market_id: inserted.market_id,
-          proposed_amount_micro: inserted.proposed_amount_micro,
-          status: inserted.status,
-          created_at: inserted.created_at,
-        },
-        leaderTrade: {
-          side: leaderTrade.side,
-          amount_micro: leaderTrade.amount_micro,
-          wallet_address: leaderTrade.wallet_address,
-        },
-        market: { name: marketName },
-        leader: leaderProfile
-          ? { username: leaderProfile.username, display_name: leaderProfile.display_name }
-          : null,
-      },
+      opportunity: shapeOpportunity(
+        inserted as ExistingEventRow,
+        leaderTrade,
+        marketName,
+        (leaderProfile as { username: string | null; display_name: string | null } | null) ??
+          null,
+      ),
     },
     201,
   );

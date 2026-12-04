@@ -31,10 +31,23 @@
  * is updated, another request already consumed the event and this one
  * reports a conflict instead of a false success.
  * Rejects duplicates (already executed) and expired/resolved markets.
+ *
+ * Transient RPC failures are retried inside this request instead of
+ * leaving the event pending for an identical retry. The public devnet
+ * endpoint rate-limits hard (429) and a just-landed transaction may not
+ * be indexed yet on the server's node, so the on-chain verification uses
+ * verifyTransactionWithRetry with a bounded server budget (the modal's
+ * own client-side verification already retried for exactly this reason;
+ * this route did not, which is how the demo video's first execute call
+ * left the event pending while the modal showed confirmed), and the
+ * market fetch retries thrown errors. If the conditional update still
+ * matches no row, the event is re-read: a concurrent request may have
+ * flipped it with this exact signature and amount, in which case the
+ * executed state is returned instead of a false 409.
  */
 import type { NextRequest } from "next/server";
 import { getConnection } from "@/lib/solana/connection";
-import { verifyTransaction } from "@/lib/predict/verify";
+import { verifyTransactionWithRetry } from "@/lib/predict/verify";
 import { getReadOnlyClient } from "@/lib/predict/client";
 import { marketState } from "@/lib/predict/pm-amm-helpers";
 import { err, json, readJson, requireSession, serviceOr503 } from "@/lib/api/http";
@@ -54,6 +67,28 @@ function exposureOf(events: { executed_amount_micro: number | null; proposed_amo
     (sum, e) => sum + (e.executed_amount_micro ?? e.proposed_amount_micro ?? 0),
     0,
   );
+}
+
+/**
+ * Market fetch with a bounded retry for transient RPC failures (429 /
+ * timeout on the public devnet endpoint, which rate-limits hard). Only
+ * thrown errors are retried — a null account genuinely does not exist and
+ * returns immediately. Returns null when every attempt failed, so the
+ * caller reports "market not found" exactly as before.
+ */
+async function fetchMarketWithRetry<T>(
+  fetch: () => Promise<T | null>,
+  attempts = 3,
+  delayMs = 500,
+): Promise<T | null> {
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fetch();
+    } catch {
+      if (i < attempts - 1) await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return null;
 }
 
 export async function POST(req: NextRequest) {
@@ -180,11 +215,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Market must still be live on-chain.
+  // Market must still be live on-chain. The fetch retries transient RPC
+  // failures (see fetchMarketWithRetry): a 429/timeout used to be
+  // reported as "market not found" and left the event pending.
   const connection = getConnection();
   const client = getReadOnlyClient(connection);
   const marketPda = client.marketPda(event.market_id);
-  const account = await client.fetchMarket(marketPda).catch(() => null);
+  const account = await fetchMarketWithRetry(() => client.fetchMarket(marketPda));
   if (!account) return err(`Market ${event.market_id} was not found on-chain.`, 400);
   const state = marketState(account);
   if (state.resolved || state.expired) {
@@ -197,17 +234,27 @@ export async function POST(req: NextRequest) {
 
   // Verify the follower's own transaction on-chain — operation-specific:
   // it must be the claimed swap, for this market/side/direction, with
-  // exactly the accepted USDC input amount (Finding 5).
-  const verification = await verifyTransaction(connection, followerSignature, {
-    expectedSigner: followerWallet,
-    expected: {
-      operation: "swap",
-      marketId: event.market_id,
-      side: leaderTrade.side,
-      direction: leaderTrade.direction,
-      amountMicro: executedAmountMicro,
+  // exactly the accepted USDC input amount (Finding 5). Retried with a
+  // bounded server budget (3 attempts, 1s apart): the transaction landed
+  // seconds ago and the server's RPC node may not have indexed it yet, or
+  // may 429 — a single-shot fetch here used to 400 and leave the event
+  // pending while the trade was already recorded. Only the transient
+  // cases are retried; a definitive mismatch fails fast.
+  const verification = await verifyTransactionWithRetry(
+    connection,
+    followerSignature,
+    {
+      expectedSigner: followerWallet,
+      expected: {
+        operation: "swap",
+        marketId: event.market_id,
+        side: leaderTrade.side,
+        direction: leaderTrade.direction,
+        amountMicro: executedAmountMicro,
+      },
     },
-  });
+    { attempts: 3, delayMs: 1000 },
+  );
   if (!verification.ok) {
     return err(`Follower transaction verification failed: ${verification.error}`, 400);
   }
@@ -318,6 +365,24 @@ export async function POST(req: NextRequest) {
     .maybeSingle();
   if (updateError) return err(`Trade recorded but event update failed: ${updateError.message}`, 500);
   if (!updated) {
+    // No row matched the conditional update — usually another request
+    // consumed the event first (e.g. a retry overlapping a slow first
+    // call). Re-read before reporting a conflict: if the event is now
+    // executed with THIS signature and amount, the copy did execute and
+    // this request reports the executed state instead of a false 409.
+    const { data: reread } = await sb
+      .from("copy_events")
+      .select("*")
+      .eq("id", event.id)
+      .maybeSingle();
+    if (
+      reread &&
+      reread.status === "executed" &&
+      reread.follower_signature === followerSignature &&
+      reread.executed_amount_micro === executedAmountMicro
+    ) {
+      return json({ event: reread, trade });
+    }
     return err("This copy event was already consumed by another request.", 409);
   }
 

@@ -13,7 +13,13 @@ import { mintSessionJwt, walletUuid } from "@/lib/supabase/server";
 //   proposed size comes from the copy engine (ratio / max per trade /
 //   remaining exposure / minimum floor), capped by the follower's on-chain
 //   mUSDC balance when that balance is readable.
-// - One opportunity per leader trade + follower: duplicates are rejected.
+// - One opportunity per leader trade + follower: the POST is idempotent.
+//   A pending/approved event already existing for the leader trade +
+//   follower is RETURNED (200, shaped like a fresh create) instead of
+//   rejected — /api/trades/record auto-creates one for every follower with
+//   enabled settings, so the existing event is the common case. An
+//   executed event is already copied: a clear 409. A concurrent insert
+//   (23505) re-reads and returns the event the other request created.
 // - On success: 201 with { opportunity } shaped exactly like one GET entry.
 
 process.env.SUPABASE_JWT_SECRET = "test-jwt-secret-for-copy-open-positions-tests";
@@ -36,6 +42,11 @@ const fakeDb = vi.hoisted(() => ({
   settings: null as Record<string, unknown> | null,
   exposureEvents: [] as Record<string, unknown>[],
   existingEvent: null as Record<string, unknown> | null,
+  // The event a racing insert (23505) re-read returns: the pre-insert
+  // lookup must see null (existingEvent) while the post-race re-read sees
+  // this one, so the fake counts copy_events maybeSingle calls.
+  raceEvent: null as Record<string, unknown> | null,
+  copyEventLookups: 0,
   leaderProfile: null as Record<string, unknown> | null,
   balanceMicro: 1_000_000_000,
   ataExists: true,
@@ -110,6 +121,12 @@ vi.mock("@/lib/supabase/server", async (importOriginal) => {
         case "copy_events":
           // Duplicate check: keyed on leader_trade_id. (The exposure
           // list is awaited directly via then(), never maybeSingle.)
+          // After a racing insert the route re-reads: the second lookup
+          // returns raceEvent when one is set.
+          fakeDb.copyEventLookups += 1;
+          if (fakeDb.copyEventLookups > 1 && fakeDb.raceEvent) {
+            return { data: fakeDb.raceEvent, error: null };
+          }
           return { data: fakeDb.existingEvent, error: null };
         case "profiles":
           return { data: fakeDb.leaderProfile, error: null };
@@ -219,6 +236,8 @@ describe("POST /api/copy/opportunities — leader trade validation", () => {
     fakeDb.settings = freshSettings();
     fakeDb.exposureEvents = [];
     fakeDb.existingEvent = null;
+    fakeDb.raceEvent = null;
+    fakeDb.copyEventLookups = 0;
     fakeDb.leaderProfile = { username: "leader1", display_name: "Leader One" };
     fakeDb.balanceMicro = 1_000_000_000;
     fakeDb.ataExists = true;
@@ -292,6 +311,8 @@ describe("POST /api/copy/opportunities — market must still be open", () => {
     fakeDb.settings = freshSettings();
     fakeDb.exposureEvents = [];
     fakeDb.existingEvent = null;
+    fakeDb.raceEvent = null;
+    fakeDb.copyEventLookups = 0;
     fakeDb.leaderProfile = { username: "leader1", display_name: "Leader One" };
     fakeDb.balanceMicro = 1_000_000_000;
     fakeDb.ataExists = true;
@@ -382,6 +403,8 @@ describe("POST /api/copy/opportunities — settings and sizing", () => {
     fakeDb.settings = freshSettings();
     fakeDb.exposureEvents = [];
     fakeDb.existingEvent = null;
+    fakeDb.raceEvent = null;
+    fakeDb.copyEventLookups = 0;
     fakeDb.leaderProfile = { username: "leader1", display_name: "Leader One" };
     fakeDb.balanceMicro = 1_000_000_000;
     fakeDb.ataExists = true;
@@ -531,6 +554,8 @@ describe("POST /api/copy/opportunities — duplicates and success shape", () => 
     fakeDb.settings = freshSettings();
     fakeDb.exposureEvents = [];
     fakeDb.existingEvent = null;
+    fakeDb.raceEvent = null;
+    fakeDb.copyEventLookups = 0;
     fakeDb.leaderProfile = { username: "leader1", display_name: "Leader One" };
     fakeDb.balanceMicro = 1_000_000_000;
     fakeDb.ataExists = true;
@@ -540,24 +565,122 @@ describe("POST /api/copy/opportunities — duplicates and success shape", () => 
     fakeDb.upsertedMarkets = [];
   });
 
-  it("rejects a duplicate opportunity for the same leader trade + follower", async () => {
-    fakeDb.existingEvent = { id: "event-existing" };
+  function freshExistingEvent(over: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      id: "event-existing",
+      leader_trade_id: "trade-leader",
+      market_id: MARKET_ID,
+      proposed_amount_micro: 5_000_000,
+      status: "pending",
+      created_at: "2026-12-04T00:00:00.000Z",
+      ...over,
+    };
+  }
+
+  it("returns the existing pending opportunity (200, same id) instead of rejecting", async () => {
+    fakeDb.existingEvent = freshExistingEvent();
 
     const res = await postOpportunity(BODY);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(200);
+    expect(fakeDb.insertedEvents).toHaveLength(0);
+    const body = (await res.json()) as {
+      opportunity?: {
+        event?: Record<string, unknown>;
+        leaderTrade?: Record<string, unknown>;
+        market?: Record<string, unknown>;
+        leader?: Record<string, unknown>;
+      };
+    };
+    // Shaped exactly like a fresh create / one GET entry.
+    expect(body.opportunity?.event).toEqual({
+      id: "event-existing",
+      leader_trade_id: "trade-leader",
+      market_id: MARKET_ID,
+      proposed_amount_micro: 5_000_000,
+      status: "pending",
+      created_at: "2026-12-04T00:00:00.000Z",
+    });
+    expect(body.opportunity?.leaderTrade).toEqual({
+      side: "yes",
+      amount_micro: 10_000_000,
+      wallet_address: LEADER,
+    });
+    expect(body.opportunity?.market).toEqual({ name: "Will SOL/USD close above $100?" });
+    expect(body.opportunity?.leader).toEqual({ username: "leader1", display_name: "Leader One" });
+  });
+
+  it("returns the existing approved opportunity (200) so the modal can open on it", async () => {
+    fakeDb.existingEvent = freshExistingEvent({ id: "event-approved", status: "approved" });
+
+    const res = await postOpportunity(BODY);
+    expect(res.status).toBe(200);
+    expect(fakeDb.insertedEvents).toHaveLength(0);
+    const body = (await res.json()) as {
+      opportunity?: { event?: { id?: string; status?: string } };
+    };
+    expect(body.opportunity?.event?.id).toBe("event-approved");
+    expect(body.opportunity?.event?.status).toBe("approved");
+  });
+
+  it("returns 409 with a clear already-copied message for an executed event", async () => {
+    fakeDb.existingEvent = freshExistingEvent({ id: "event-executed", status: "executed" });
+
+    const res = await postOpportunity(BODY);
+    expect(res.status).toBe(409);
     const body = (await res.json()) as { error?: string };
-    expect(body.error).toMatch(/already exists/);
+    expect(body.error).toMatch(/already copied/);
     expect(fakeDb.insertedEvents).toHaveLength(0);
   });
 
-  it("reports a duplicate when the insert races (unique violation)", async () => {
-    fakeDb.insertEventError = { code: "23505", message: "duplicate key" };
+  it("returns the existing pending event even when re-sizing would now reject (exposure exhausted)", async () => {
+    // The event was sized when created; re-sizing would count it against
+    // its own exposure and reject below the minimum — the lookup skips
+    // sizing, so the follower still gets their opportunity back.
+    fakeDb.existingEvent = freshExistingEvent();
+    fakeDb.exposureEvents = [
+      { proposed_amount_micro: 25_000_000, executed_amount_micro: null, status: "pending" },
+    ];
+
+    const res = await postOpportunity(BODY);
+    expect(res.status).toBe(200);
+    expect(fakeDb.insertedEvents).toHaveLength(0);
+  });
+
+  it("still rejects when copy settings are now disabled, even with an existing event", async () => {
+    // The duplicate lookup sits after the settings check: disabled
+    // settings still reject, so an event cannot be reopened after the
+    // follower turned copying off for this leader.
+    fakeDb.existingEvent = freshExistingEvent();
+    fakeDb.settings = null;
 
     const res = await postOpportunity(BODY);
     expect(res.status).toBe(400);
     const body = (await res.json()) as { error?: string };
-    expect(body.error).toMatch(/already exists/);
+    expect(body.error).toMatch(/not enabled/);
     expect(fakeDb.insertedEvents).toHaveLength(0);
+  });
+
+  it("returns the raced event (200) when the insert hits a unique violation", async () => {
+    fakeDb.insertEventError = { code: "23505", message: "duplicate key" };
+    fakeDb.raceEvent = freshExistingEvent({ id: "event-raced" });
+
+    const res = await postOpportunity(BODY);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      opportunity?: { event?: { id?: string } };
+    };
+    expect(body.opportunity?.event?.id).toBe("event-raced");
+    expect(fakeDb.insertedEvents).toHaveLength(0);
+  });
+
+  it("returns 409 when the raced event was already executed", async () => {
+    fakeDb.insertEventError = { code: "23505", message: "duplicate key" };
+    fakeDb.raceEvent = freshExistingEvent({ id: "event-raced", status: "executed" });
+
+    const res = await postOpportunity(BODY);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error?: string };
+    expect(body.error).toMatch(/already copied/);
   });
 
   it("creates exactly one pending opportunity with the expected proposed amount", async () => {
