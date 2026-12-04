@@ -83,37 +83,46 @@ export function TradeTicket({ market }: { market: MarketView }) {
     // A missing/unready API must never hide a confirmed on-chain trade.
     // The endpoint requires a SIWS session (Finding 3): send the stored
     // session token for this wallet when one exists.
-    try {
-      const token = getSiwsToken(publicKey?.toBase58() ?? null);
-      const res = await fetch("/api/trades/record", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          signature: sig,
-          walletAddress: publicKey?.toBase58(),
-          marketId: market.marketId,
-          side,
-          direction: q.direction,
-          amountMicro: q.amountInMicro,
-          expectedOutMicro: q.outMicro,
-          feeMicro: q.feeMicro,
-          priceBps: Math.round(q.avgPrice * 10_000),
-          isCopy: false,
-        }),
-      });
-      if (!res.ok) {
-        setRecordNote(
-          "Trade confirmed on-chain, but the server recording endpoint did not accept it yet (API may not be deployed). The Solscan link above is the proof.",
-        );
+    // A single failed POST used to lose the trade from the Portfolio index
+    // silently (no retry, no recovery): retry once on a transient failure
+    // (network error or 5xx — a 4xx is a request/session problem a retry
+    // cannot fix), and on a persistent failure point at Portfolio's
+    // "Sync missing trades from chain", which re-records it from the chain.
+    const token = getSiwsToken(publicKey?.toBase58() ?? null);
+    const body = JSON.stringify({
+      signature: sig,
+      walletAddress: publicKey?.toBase58(),
+      marketId: market.marketId,
+      side,
+      direction: q.direction,
+      amountMicro: q.amountInMicro,
+      expectedOutMicro: q.outMicro,
+      feeMicro: q.feeMicro,
+      priceBps: Math.round(q.avgPrice * 10_000),
+      isCopy: false,
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch("/api/trades/record", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
+          },
+          body,
+        });
+        if (res.ok) return;
+        if (res.status >= 400 && res.status < 500) break;
+      } catch {
+        // Network error: fall through to the retry below.
       }
-    } catch {
-      setRecordNote(
-        "Trade confirmed on-chain, but the server recording endpoint is unreachable. The Solscan link above is the proof.",
-      );
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+      }
     }
+    setRecordNote(
+      "Trade confirmed on-chain, but it was not recorded in your Portfolio yet. Open Portfolio → “Sync missing trades from chain” to record it from the chain — the Solscan link above is the proof.",
+    );
   }
 
   async function completeTrade(sig: string, q: TradeQuote) {
@@ -129,7 +138,7 @@ export function TradeTicket({ market }: { market: MarketView }) {
     setError(null);
     setRecordNote(null);
     if (!client || !publicKey) {
-      setError("No wallet connected. Use Try Demo or switch wallets above.");
+      setError("No wallet connected. Connect a wallet above to trade.");
       return;
     }
     if (market.status !== "active") {

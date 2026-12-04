@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet } from "@/components/WalletProvider";
 import { useMarkets } from "@/hooks/useMarkets";
@@ -10,6 +10,11 @@ import { StatCard } from "@/components/StatCard";
 import { EmptyState } from "@/components/EmptyState";
 import { TxLink } from "@/components/TxLink";
 import { formatHumanUsdc, formatMusdc } from "@/lib/utils/format";
+import {
+  positionCurrentValueMicro,
+  totalUnrealizedPnlMicro,
+  unrealizedPnlMicro,
+} from "@/lib/portfolio/pnl";
 import { getConnection } from "@/lib/solana/connection";
 import { verifyTransaction } from "@/lib/predict/verify";
 import { getSupabase } from "@/lib/supabase/client";
@@ -17,7 +22,7 @@ import { supabaseConfigured } from "@/lib/config";
 
 interface PositionRow {
   marketId: number;
-  side: string;
+  side: "yes" | "no";
   yesBalance: number;
   noBalance: number;
   costBasis: number;
@@ -64,8 +69,12 @@ export default function PortfolioPage() {
   const [loadingIndex, setLoadingIndex] = useState(false);
   const [claims, setClaims] = useState<Record<string, ClaimState>>({});
   const [claimedNow, setClaimedNow] = useState<ClaimedNow[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
-  useEffect(() => {
+  // Reload positions + trade history from the Supabase index. Shared by
+  // the mount effect and the chain-sync below so both see the same rows.
+  const loadIndex = useCallback(async () => {
     if (!supabaseConfigured() || !publicKey) {
       setPositions([]);
       setTrades([]);
@@ -75,35 +84,94 @@ export default function PortfolioPage() {
     if (!sb) return;
     setLoadingIndex(true);
     const addr = publicKey.toBase58();
-    void Promise.all([
+    const [{ data: pos }, { data: tr }] = await Promise.all([
       sb.from("positions").select("*").eq("wallet_address", addr).order("updated_at", { ascending: false }),
       sb.from("trades").select("*").eq("wallet_address", addr).order("created_at", { ascending: false }).limit(50),
-    ]).then(([{ data: pos }, { data: tr }]) => {
-      setPositions(
-        (pos ?? []).map((p) => ({
-          marketId: p.market_id,
-          side: p.side,
-          yesBalance: Number(p.yes_balance_micro ?? 0),
-          noBalance: Number(p.no_balance_micro ?? 0),
-          costBasis: Number(p.cost_basis_micro ?? 0),
-          realizedPnl: Number(p.realized_pnl_micro ?? 0),
-          claimed: Boolean(p.claimed),
-        })),
-      );
-      setTrades(
-        (tr ?? []).map((t) => ({
-          id: t.id,
-          signature: t.signature,
-          marketId: t.market_id,
-          side: t.side,
-          amountMicro: Number(t.amount_micro),
-          isCopy: Boolean(t.is_copy),
-          createdAt: t.created_at,
-        })),
-      );
-      setLoadingIndex(false);
-    });
+    ]);
+    setPositions(
+      (pos ?? []).map((p) => ({
+        marketId: p.market_id,
+        // The ledger (record_trade, migration 0007) only ever writes
+        // "yes" / "no" to positions.side.
+        side: p.side as "yes" | "no",
+        yesBalance: Number(p.yes_balance_micro ?? 0),
+        noBalance: Number(p.no_balance_micro ?? 0),
+        costBasis: Number(p.cost_basis_micro ?? 0),
+        realizedPnl: Number(p.realized_pnl_micro ?? 0),
+        claimed: Boolean(p.claimed),
+      })),
+    );
+    setTrades(
+      (tr ?? []).map((t) => ({
+        id: t.id,
+        signature: t.signature,
+        marketId: t.market_id,
+        side: t.side,
+        amountMicro: Number(t.amount_micro),
+        isCopy: Boolean(t.is_copy),
+        createdAt: t.created_at,
+      })),
+    );
+    setLoadingIndex(false);
   }, [publicKey]);
+
+  useEffect(() => {
+    void loadIndex();
+  }, [loadIndex]);
+
+  /**
+   * Recover trades whose client-side recording was lost: POST
+   * /api/trades/backfill scans this wallet's recent on-chain swaps,
+   * verifies each with the Phase 1 verifier, and records the missing ones
+   * through the atomic record_trade RPC. Requires a SIWS session (the
+   * endpoint only ever touches the session wallet's own trades).
+   */
+  async function syncFromChain() {
+    if (!publicKey) return;
+    setSyncing(true);
+    setSyncMessage(null);
+    try {
+      const token = getSiwsToken(publicKey.toBase58());
+      const res = await fetch("/api/trades/backfill", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(token ? { authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ walletAddress: publicKey.toBase58() }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        recorded?: unknown[];
+        alreadyRecorded?: unknown[];
+        failed?: { signature: string; reason: string }[];
+        capped?: boolean;
+      };
+      if (!res.ok) {
+        setSyncMessage(
+          `Sync failed: ${body.error ?? res.statusText}${res.status === 401 ? " — sign in with your wallet first." : ""}`,
+        );
+        return;
+      }
+      const n = (body.recorded ?? []).length;
+      const already = (body.alreadyRecorded ?? []).length;
+      const failedCount = (body.failed ?? []).length;
+      const failedNote =
+        failedCount > 0 ? ` ${failedCount} could not be verified and were skipped.` : "";
+      const cappedNote = body.capped ? " (Scan capped at 25 recent signatures.)" : "";
+      setSyncMessage(
+        n > 0
+          ? `Synced ${n} trade${n === 1 ? "" : "s"} from the chain — your positions are updated below.${already > 0 ? ` ${already} were already recorded.` : ""}${failedNote}${cappedNote}`
+          : `No missing trades found on-chain (${already} already recorded).${failedNote}${cappedNote}`,
+      );
+      await loadIndex();
+      await refresh();
+    } catch (e) {
+      setSyncMessage(`Sync failed: ${(e as Error).message}`);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const marketName = (id: number) =>
     markets.find((m) => m.marketId === id)?.name ?? `Market #${id}`;
@@ -112,8 +180,15 @@ export default function PortfolioPage() {
   const realizedPnlMicro = positions.reduce((sum, p) => sum + p.realizedPnl, 0);
   // Eases to the new value when the index refreshes; reduced motion jumps.
   const animatedRealizedPnl = useAnimatedNumber(realizedPnlMicro);
-  // Unrealized P&L is mark-to-market at the current YES/NO price. Without the
-  // indexer there are no cost-basis records, so it is honestly "not available".
+  // Unrealized P&L is mark-to-market at the current YES/NO price (a YES
+  // token is worth yesPrice, a NO token 1 - yesPrice; 1/0 once resolved,
+  // so a resolved position values at its claimable payout). A position
+  // whose market is not in the live list has no current price and is
+  // excluded from the total, never guessed.
+  const yesPriceFor = (p: PositionRow): number | null =>
+    markets.find((m) => m.marketId === p.marketId)?.yesPrice ?? null;
+  const unrealized = totalUnrealizedPnlMicro(positions, yesPriceFor);
+  const animatedUnrealizedPnl = useAnimatedNumber(unrealized.totalMicro);
   const copiedTrades = trades.filter((t) => t.isCopy);
   const originalTrades = trades.filter((t) => !t.isCopy);
 
@@ -240,7 +315,7 @@ export default function PortfolioPage() {
         </div>
       ) : null}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
           label="Available mUSDC"
           value={balances ? formatHumanUsdc(balances.usdc) : "—"}
@@ -267,12 +342,24 @@ export default function PortfolioPage() {
           sub={
             positions.length > 0
               ? "From indexed positions"
-              : "Unrealized P&L is not available without the position index"
+              : "No indexed positions yet"
+          }
+        />
+        <StatCard
+          label="Unrealized P&L"
+          value={positions.length > 0 ? formatMusdc(animatedUnrealizedPnl) : "—"}
+          tone={unrealized.totalMicro > 0 ? "good" : unrealized.totalMicro < 0 ? "bad" : "default"}
+          sub={
+            positions.length > 0
+              ? unrealized.unpricedCount > 0
+                ? `${unrealized.unpricedCount} position${unrealized.unpricedCount === 1 ? "" : "s"} without a live price — excluded`
+                : "Mark-to-market at the current price"
+              : "No indexed positions yet"
           }
         />
       </div>
 
-      <div>
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           onClick={() => void refresh()}
@@ -280,7 +367,21 @@ export default function PortfolioPage() {
         >
           Refresh balances
         </button>
+        <button
+          type="button"
+          disabled={!publicKey || syncing}
+          onClick={() => void syncFromChain()}
+          title="Scan this wallet's recent on-chain swaps and record any trade the live recorder missed"
+          className="rounded-md border border-slate-500/30 px-3 py-1.5 text-sm text-slate-200 transition-all duration-150 disabled:opacity-50 hover:border-green-400/50 hover:text-green-300 active:scale-95"
+        >
+          {syncing ? "Syncing from chain…" : "Sync missing trades from chain"}
+        </button>
       </div>
+      {syncMessage ? (
+        <p className="rounded-lg border border-slate-500/20 bg-[#0B1220] px-4 py-3 text-sm leading-relaxed text-slate-200">
+          {syncMessage}
+        </p>
+      ) : null}
 
       {/* Open positions */}
       <section>
@@ -317,28 +418,54 @@ export default function PortfolioPage() {
                     <th className="px-4 py-2 font-medium">YES held</th>
                     <th className="px-4 py-2 font-medium">NO held</th>
                     <th className="px-4 py-2 font-medium">Cost basis</th>
+                    <th className="px-4 py-2 font-medium">Value now</th>
+                    <th className="px-4 py-2 font-medium">Unrealized P&amp;L</th>
                     <th className="px-4 py-2 font-medium">Realized P&amp;L</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {positions.map((p) => (
-                    <tr key={`${p.marketId}-${p.side}`} className="border-b border-slate-500/10 bg-[#0B1220]">
-                      <td className="px-4 py-2">
-                        <Link href={`/market/${p.marketId}`} className="font-semibold text-slate-100 hover:text-green-300">
-                          {marketName(p.marketId)}
-                        </Link>
-                      </td>
-                      <td className="px-4 py-2 uppercase">{p.side}</td>
-                      <td className="tabular px-4 py-2">{formatMusdc(p.yesBalance)}</td>
-                      <td className="tabular px-4 py-2">{formatMusdc(p.noBalance)}</td>
-                      <td className="tabular px-4 py-2">{formatMusdc(p.costBasis)}</td>
-                      <td className="tabular px-4 py-2">{formatMusdc(p.realizedPnl)}</td>
-                    </tr>
-                  ))}
+                  {positions.map((p) => {
+                    const valueNow = positionCurrentValueMicro(p, yesPriceFor(p));
+                    const unrealizedRow = unrealizedPnlMicro(p, yesPriceFor(p));
+                    return (
+                      <tr key={`${p.marketId}-${p.side}`} className="border-b border-slate-500/10 bg-[#0B1220]">
+                        <td className="px-4 py-2">
+                          <Link href={`/market/${p.marketId}`} className="font-semibold text-slate-100 hover:text-green-300">
+                            {marketName(p.marketId)}
+                          </Link>
+                        </td>
+                        <td className="px-4 py-2 uppercase">{p.side}</td>
+                        <td className="tabular px-4 py-2">{formatMusdc(p.yesBalance)}</td>
+                        <td className="tabular px-4 py-2">{formatMusdc(p.noBalance)}</td>
+                        <td className="tabular px-4 py-2">{formatMusdc(p.costBasis)}</td>
+                        <td className="tabular px-4 py-2">{valueNow === null ? "—" : formatMusdc(valueNow)}</td>
+                        <td
+                          className={
+                            unrealizedRow === null
+                              ? "tabular px-4 py-2"
+                              : unrealizedRow > 0
+                                ? "tabular px-4 py-2 text-green-300"
+                                : unrealizedRow < 0
+                                  ? "tabular px-4 py-2 text-red-300"
+                                  : "tabular px-4 py-2"
+                          }
+                        >
+                          {unrealizedRow === null ? "—" : formatMusdc(unrealizedRow)}
+                        </td>
+                        <td className="tabular px-4 py-2">{formatMusdc(p.realizedPnl)}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           )}
+          {positions.length > 0 && unrealized.unpricedCount > 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              {unrealized.unpricedCount} position{unrealized.unpricedCount === 1 ? "" : "s"} without a live
+              market price — value and unrealized P&amp;L are shown as “—” rather than guessed.
+            </p>
+          ) : null}
         </div>
       </section>
 
