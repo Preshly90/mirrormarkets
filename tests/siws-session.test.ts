@@ -42,6 +42,42 @@ function craftToken(walletAddress: string, exp: number): string {
   return `${header}.${payload}.${sig}`;
 }
 
+/**
+ * Hand-craft a token from arbitrary header/payload objects, signed with the
+ * test secret — for the strictness cases (missing exp, wrong aud, wrong
+ * alg). `signature` defaults to a correct HMAC over header.payload; pass
+ * "" for an alg:none-style empty signature.
+ */
+function craftRaw(
+  header: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  signature?: string,
+): string {
+  const h = base64url(JSON.stringify(header));
+  const p = base64url(JSON.stringify(payload));
+  const sig =
+    signature ??
+    base64url(
+      createHmac("sha256", process.env.SUPABASE_JWT_SECRET as string)
+        .update(`${h}.${p}`)
+        .digest(),
+    );
+  return `${h}.${p}.${sig}`;
+}
+
+function validPayload(over: Record<string, unknown> = {}): Record<string, unknown> {
+  const now = Math.floor(Date.now() / 1000);
+  return {
+    sub: walletUuid(WALLET),
+    wallet_address: WALLET,
+    role: "authenticated",
+    aud: "authenticated",
+    iat: now,
+    exp: now + 3600,
+    ...over,
+  };
+}
+
 describe("mintSessionJwt / verifySessionJwt round-trip", () => {
   it("verifies the minted token and returns the wallet + walletId", () => {
     const token = mintSessionJwt(WALLET);
@@ -69,6 +105,59 @@ describe("mintSessionJwt / verifySessionJwt round-trip", () => {
   it("rejects an expired token", () => {
     const expired = craftToken(WALLET, Math.floor(Date.now() / 1000) - 60);
     expect(verifySessionJwt(expired)).toBeNull();
+  });
+
+  // Hardening (Phase 1 Workstream A, §3.3): exp is REQUIRED, aud must
+  // match, and the header alg must be HS256. A correctly-signed token
+  // missing any of these used to be accepted.
+  it("rejects a correctly-signed token with no exp (it would never expire)", () => {
+    const { exp: _exp, ...payload } = validPayload();
+    const token = craftRaw({ alg: "HS256", typ: "JWT" }, payload);
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects a token with a non-numeric exp", () => {
+    const token = craftRaw(
+      { alg: "HS256", typ: "JWT" },
+      validPayload({ exp: "tomorrow" }),
+    );
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects a token with the wrong aud", () => {
+    const token = craftRaw(
+      { alg: "HS256", typ: "JWT" },
+      validPayload({ aud: "someone-else" }),
+    );
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects a token with no aud", () => {
+    const { aud: _aud, ...payload } = validPayload();
+    const token = craftRaw({ alg: "HS256", typ: "JWT" }, payload);
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects an alg:none token, even with an empty signature", () => {
+    const token = craftRaw({ alg: "none", typ: "JWT" }, validPayload(), "");
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects a token whose header claims a different alg (HS384)", () => {
+    // Signed correctly under the test secret — the header itself is the
+    // lie, and the verifier must not trust it.
+    const token = craftRaw({ alg: "HS384", typ: "JWT" }, validPayload());
+    expect(verifySessionJwt(token)).toBeNull();
+  });
+
+  it("rejects a token with a non-JSON header", () => {
+    const payload = base64url(JSON.stringify(validPayload()));
+    const sig = base64url(
+      createHmac("sha256", process.env.SUPABASE_JWT_SECRET as string)
+        .update(`${base64url("not json")}.${payload}`)
+        .digest(),
+    );
+    expect(verifySessionJwt(`${base64url("not json")}.${payload}.${sig}`)).toBeNull();
   });
 
   it("rejects garbage and empty tokens", () => {

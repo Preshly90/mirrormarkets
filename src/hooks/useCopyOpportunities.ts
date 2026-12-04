@@ -3,10 +3,12 @@
  * its proposed amount and a fresh-quote affordance. The quote is fetched at
  * review time (never reused from the leader's quote) — see TradeTicket/CopyModal.
  *
- * Read path: GET /api/copy/opportunities (service-role route). The hook used
- * to query copy_events directly with the anon Supabase client, but the RLS
- * policy on copy_events ("copy_events read": auth.uid() = follower_id) can
- * never match a wallet user — wallet UUIDs have no auth.users row and the
+ * Read path: GET /api/copy/opportunities (service-role route, SIWS
+ * session required — the follower is the session wallet, so the hook
+ * sends the stored session JWT). The hook used to query copy_events
+ * directly with the anon Supabase client, but the RLS policy on
+ * copy_events ("copy_events read": auth.uid() = follower_id) can never
+ * match a wallet user — wallet UUIDs have no auth.users row and the
  * anon client carries no Supabase Auth session, so auth.uid() is NULL and the
  * query always returned []. The API route reads with the service-role client
  * and returns the same events; that is the read path now.
@@ -15,6 +17,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { supabaseConfigured } from "@/lib/config";
+import { getSiwsToken } from "@/hooks/useAuth";
 
 export interface CopyOpportunity {
   id: string;
@@ -81,9 +84,19 @@ export function useCopyOpportunities(followerAddress: string | null) {
       setOpportunities([]);
       return;
     }
+    // Opportunities are private to the follower: the route requires a
+    // SIWS session and reads only the session wallet's events. Without a
+    // session there is nothing to show (and no request to make).
+    const token = getSiwsToken(followerAddress);
+    if (!token) {
+      setOpportunities([]);
+      return;
+    }
     setLoading(true);
     try {
-      const res = await fetch(opportunitiesUrl(followerAddress));
+      const res = await fetch(opportunitiesUrl(followerAddress), {
+        headers: { authorization: `Bearer ${token}` },
+      });
       if (!res.ok) throw new Error(`Opportunities request failed: ${res.status}`);
       const body = (await res.json()) as { opportunities?: ApiOpportunity[] };
       setOpportunities((body.opportunities ?? []).map(mapApiOpportunity));

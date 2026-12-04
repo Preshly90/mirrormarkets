@@ -134,10 +134,11 @@ function CopyPageInner() {
     { id: string; marketId: number; status: string; createdAt: string; proposed: number }[]
   >([]);
 
-  // Opportunities are read from GET /api/copy/opportunities keyed by the
-  // follower's wallet address (the hook used to query copy_events directly,
-  // but that table's RLS policy needs a Supabase Auth session wallet users
-  // never have, so the direct query always returned []).
+  // Opportunities are read from GET /api/copy/opportunities for the
+  // session wallet (SIWS session required; the hook sends the stored
+  // session JWT). The hook used to query copy_events directly, but that
+  // table's RLS policy needs a Supabase Auth session wallet users never
+  // have, so the direct query always returned [].
   const { opportunities, loading: oppsLoading, refresh: refreshOpps } =
     useCopyOpportunities(publicKey ? publicKey.toBase58() : null);
 
@@ -170,9 +171,14 @@ function CopyPageInner() {
     const followerAddr = publicKey.toBase58();
     const key = `${followerAddr}:${leaderAddr}`;
     if (appliedServerSettings.current.has(key)) return;
+    // Settings are private to the follower: the route requires a SIWS
+    // session and reads only the session wallet's rows.
+    const token = getSiwsToken(followerAddr);
+    if (!token) return;
     let cancelled = false;
     void fetch(
       `/api/copy/settings?follower=${encodeURIComponent(followerAddr)}&leader=${encodeURIComponent(leaderAddr)}`,
+      { headers: { authorization: `Bearer ${token}` } },
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => {
@@ -210,9 +216,15 @@ function CopyPageInner() {
   useEffect(() => {
     if (leaderParam || !supabaseConfigured() || !publicKey) return;
     if (restoredLeader.current || validLeaderAddress(leader)) return;
+    // Settings are private to the follower: the route requires a SIWS
+    // session and reads only the session wallet's rows.
+    const token = getSiwsToken(publicKey.toBase58());
+    if (!token) return;
     let cancelled = false;
     setLeaderLoading(true);
-    void fetch(`/api/copy/settings?follower=${encodeURIComponent(publicKey.toBase58())}`)
+    void fetch(`/api/copy/settings?follower=${encodeURIComponent(publicKey.toBase58())}`, {
+      headers: { authorization: `Bearer ${token}` },
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => {
         if (cancelled || !body || !Array.isArray(body.settings) || body.settings.length === 0) {
@@ -241,10 +253,16 @@ function CopyPageInner() {
   useEffect(() => {
     if (!supabaseConfigured() || !publicKey) return;
     const follower = publicKey.toBase58();
+    // History is private to the follower: the route requires a SIWS
+    // session and reads only the session wallet's events.
+    const token = getSiwsToken(follower);
+    if (!token) return;
     let cancelled = false;
     void Promise.all(
       (["executed", "failed", "expired", "rejected"] as const).map((status) =>
-        fetch(opportunitiesUrl(follower, status))
+        fetch(opportunitiesUrl(follower, status), {
+          headers: { authorization: `Bearer ${token}` },
+        })
           .then((r) => (r.ok ? r.json() : { opportunities: [] }))
           .catch(() => ({ opportunities: [] })),
       ),

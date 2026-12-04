@@ -1,9 +1,15 @@
 /**
- * GET /api/copy/settings?follower=&leader= — read copy settings.
+ * GET /api/copy/settings — read copy settings for the SESSION wallet.
  * POST /api/copy/settings — upsert a follower's settings for a leader.
- * Session required; the follower must be the session wallet. Defaults are
- * the demo preset (50% / 5 mUSDC max per trade / 25 mUSDC max exposure /
- * 0.1 mUSDC min / Crypto / manual approval).
+ * Session required on both; the follower is always the session wallet —
+ * a caller can read only their own settings, never another wallet's.
+ * ?leader= optionally narrows to one leader, still scoped to the session
+ * follower (there is no public view of a leader's settings: the ratio,
+ * caps and categories are the follower's private configuration). A
+ * ?follower= param naming a different wallet is a cross-wallet read and
+ * is rejected with 403. Defaults are the demo preset (50% / 5 mUSDC max
+ * per trade / 25 mUSDC max exposure / 0.1 mUSDC min / Crypto / manual
+ * approval).
  */
 import type { NextRequest } from "next/server";
 import { DEMO_COPY_PRESET } from "@/lib/predict/constants";
@@ -21,15 +27,28 @@ import { ensureProfile } from "@/lib/api/profiles";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  const [session, unauthorized] = requireSession(req);
+  if (!session) return unauthorized;
   const [sb, notConfigured] = serviceOr503();
   if (!sb) return notConfigured;
-  const follower = validWallet(req.nextUrl.searchParams.get("follower"));
-  const leader = validWallet(req.nextUrl.searchParams.get("leader"));
-  if (!follower && !leader) {
-    return err("Query param ?follower= and/or ?leader= is required.", 400);
+  // Identity comes from the session, never from the query string. A
+  // ?follower= that names another wallet is a cross-wallet read (403);
+  // one that names the session wallet (or no ?follower= at all) reads the
+  // caller's own settings. ?leader= only narrows within those own rows.
+  const followerParam = validWallet(req.nextUrl.searchParams.get("follower"));
+  if (followerParam && followerParam !== session.walletAddress) {
+    return err("You can only read your own copy settings.", 403);
   }
-  let query = sb.from("copy_settings").select("*");
-  if (follower) query = query.eq("follower_id", walletUuid(follower));
+  const leader = validWallet(req.nextUrl.searchParams.get("leader"));
+  // Explicit column list: the internal row id and the deterministic
+  // follower_id / leader_id UUIDs are not part of the client contract and
+  // are not returned.
+  let query = sb
+    .from("copy_settings")
+    .select(
+      "follower_wallet, leader_wallet, copy_ratio_bps, max_per_trade_micro, max_exposure_micro, min_trade_micro, categories, enabled, created_at, updated_at",
+    )
+    .eq("follower_id", walletUuid(session.walletAddress));
   if (leader) query = query.eq("leader_id", walletUuid(leader));
   const { data, error } = await query.order("updated_at", { ascending: false });
   if (error) return err(`Could not read copy settings: ${error.message}`, 500);

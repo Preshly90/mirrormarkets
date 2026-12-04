@@ -71,9 +71,15 @@ async function api(
   return { status: res.status, body: parsed };
 }
 
-/** GET JSON from the app. */
-async function apiGet(path: string): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await fetch(`${APP}${path}`);
+/** GET JSON from the app. Copy reads are private to the session wallet,
+ * so callers pass the follower's SIWS JWT. */
+async function apiGet(
+  path: string,
+  token?: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${APP}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -163,7 +169,10 @@ async function main() {
   log("SIWS sessions minted for A, B, builder.");
 
   // --- Copy settings B -> A (needed for item 4 events) ---
-  const settingsRes = await apiGet(`/api/copy/settings?follower=${B_ADDR}&leader=${A_ADDR}`);
+  const settingsRes = await apiGet(
+    `/api/copy/settings?follower=${B_ADDR}&leader=${A_ADDR}`,
+    jwtB,
+  );
   const existingSettings = (settingsRes.body.settings as Record<string, unknown>[]) ?? [];
   if (existingSettings.length === 0) {
     const up = await api("/api/copy/settings", { followerWallet: B_ADDR, leaderWallet: A_ADDR }, jwtB);

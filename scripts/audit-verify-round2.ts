@@ -71,8 +71,15 @@ async function api(
   return { status: res.status, body: parsed };
 }
 
-async function apiGet(path: string): Promise<{ status: number; body: Record<string, unknown> }> {
-  const res = await fetch(`${APP}${path}`);
+/** GET JSON from the app. Copy reads are private to the session wallet,
+ * so callers pass the follower's SIWS JWT. */
+async function apiGet(
+  path: string,
+  token?: string,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await fetch(`${APP}${path}`, {
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
   return { status: res.status, body: (await res.json()) as Record<string, unknown> };
 }
 
@@ -88,11 +95,13 @@ async function supa(table: string, query: string): Promise<Record<string, unknow
   return (await res.json()) as Record<string, unknown>[];
 }
 
-/** Copy events for follower B via the app API (service-role read; bypasses anon RLS). */
+/** Copy events for follower B via the app API (service-role read; bypasses anon RLS).
+ * Session required — the follower is the session wallet, so B's JWT is passed. */
 async function opportunities(
   status: string,
+  token: string,
 ): Promise<Record<string, unknown>[]> {
-  const res = await apiGet(`/api/copy/opportunities?follower=${B_ADDR}&status=${status}`);
+  const res = await apiGet(`/api/copy/opportunities?follower=${B_ADDR}&status=${status}`, token);
   if (res.status !== 200) throw new Error(`opportunities ${status} -> ${res.status}: ${JSON.stringify(res.body)}`);
   return (res.body.opportunities as Record<string, unknown>[]) ?? [];
 }
@@ -197,7 +206,7 @@ async function main() {
     event4Id = eventIds[0];
 
     // Verify the event via the app API (pending list for follower B).
-    const pending = await opportunities("pending");
+    const pending = await opportunities("pending", jwtB);
     const evPending = pending.find((o) => (o.event as Record<string, unknown>).id === event4Id);
     const evRow = evPending?.event as Record<string, unknown> | undefined;
     log(`opportunities pending: event ${event4Id} found=${!!evPending} proposed=${evRow?.proposed_amount_micro}`);
@@ -235,10 +244,10 @@ async function main() {
     log(`B copy/execute: HTTP ${exec.status} ${JSON.stringify(exec.body).slice(0, 300)}`);
 
     const bTrades = await supa("trades", `select=id,signature,is_copy,leader_trade_id,amount_micro&signature=eq.${sigB4}`);
-    const executed = await opportunities("executed");
+    const executed = await opportunities("executed", jwtB);
     const evExec = executed.find((o) => (o.event as Record<string, unknown>).id === event4Id);
     const evExecRow = evExec?.event as Record<string, unknown> | undefined;
-    const pendingAfter = await opportunities("pending");
+    const pendingAfter = await opportunities("pending", jwtB);
     const stillPending = pendingAfter.some((o) => (o.event as Record<string, unknown>).id === event4Id);
     const pass =
       exec.status === 200 &&
@@ -268,10 +277,10 @@ async function main() {
   // ================= ITEM 5 (re-check) — round-1 event still pending =================
   try {
     const event5Id = "af3fe3c2-7505-4384-9e26-3f37bec11db5";
-    const pending = await opportunities("pending");
+    const pending = await opportunities("pending", jwtB);
     const ev = pending.find((o) => (o.event as Record<string, unknown>).id === event5Id);
     const evRow = ev?.event as Record<string, unknown> | undefined;
-    const executed = await opportunities("executed");
+    const executed = await opportunities("executed", jwtB);
     const evExec = executed.find((o) => (o.event as Record<string, unknown>).id === event5Id);
     const sigB5 = "4rwjo19pRMVRr1zBZw5cWq8c7Ja7MLj8YyGHae2cgAtg5W1PPzgorFanp2wQkrg2yZt7Kmg6tbWJMgjZEp5PQ1L5";
     const bTrades = await supa("trades", `select=id,signature&signature=eq.${sigB5}`);
@@ -314,7 +323,7 @@ async function main() {
       { copyEventId: event4Id, followerSignature: sigB4, executedAmountMicro: 2_500_000 },
       jwtB,
     );
-    const executed = await opportunities("executed");
+    const executed = await opportunities("executed", jwtB);
     const evExec = executed.filter((o) => (o.event as Record<string, unknown>).id === event4Id);
     const evRow = evExec[0]?.event as Record<string, unknown> | undefined;
     const pass =
