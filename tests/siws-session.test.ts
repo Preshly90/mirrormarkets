@@ -214,3 +214,19 @@ describe("SIWS message is wallet-safe ASCII", () => {
     ).toBe(true);
   });
 });
+
+// Regression: Phantom refuses to show a signature request when the domain in
+// the sign-in message does not match the requesting app's origin. The bare
+// name "mirrormarkets" failed on the Copy page 2026-12-04 ("the domain in
+// the sign-in message does not match the requesting app's origin"), blocking
+// SIWS sign-in entirely — the domain must be the production origin host.
+describe("SIWS domain matches the production origin", () => {
+  it("is mirrormarkets.vercel.app and opens the message", async () => {
+    const { SIWS_DOMAIN, siwsMessage } = await import("@/lib/auth/siws");
+    expect(SIWS_DOMAIN).toBe("mirrormarkets.vercel.app");
+    const msg = siwsMessage(WALLET, "test-nonce-123");
+    expect(msg.startsWith("mirrormarkets.vercel.app wants you to sign in with your Solana account:")).toBe(
+      true,
+    );
+  });
+});

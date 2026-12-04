@@ -7,7 +7,15 @@
 import nacl from "tweetnacl";
 import { PublicKey } from "@solana/web3.js";
 
-export const SIWS_DOMAIN = "mirrormarkets";
+// The domain MUST be the production origin host (mirrormarkets.vercel.app).
+// Phantom (mobile, and Chrome + Phantom app) refuses to show a signature
+// request when the domain in the sign-in message does not match the
+// requesting app's origin — the bare name "mirrormarkets" failed on the Copy
+// page 2026-12-04 with "the domain in the sign-in message does not match
+// the requesting app's origin", blocking SIWS sign-in entirely. The server
+// verifies the message byte-for-byte with the same siwsMessage(), so client
+// and server change together; already-issued JWTs are unaffected.
+export const SIWS_DOMAIN = "mirrormarkets.vercel.app";
 export const SIWS_STATEMENT = "Sign in to MirrorMarkets (Solana Devnet - play money only).";
 
 /** The exact message the wallet signs. The server verifies this byte-for-byte. */
