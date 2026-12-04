@@ -87,7 +87,9 @@ export default function AboutPage() {
             <strong className="text-slate-100">Resolution depends on the market.</strong> Markets
             created here through /create-oracle settle by Pyth Network oracle price
             and no one can change the outcome; other PREDICT markets are resolved
-            manually by their creator. There is no dispute process.
+            manually by their creator. Oracle-settled markets can be challenged
+            before they settle (bond-backed, decided on-chain); creator-resolved
+            markets have no dispute process.
           </li>
           <li>
             <strong className="text-slate-100">No external audit.</strong> The PREDICT

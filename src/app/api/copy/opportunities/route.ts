@@ -9,8 +9,15 @@
  * the trade/market/leader joins carry no internal ids or extra columns.
  */
 import type { NextRequest } from "next/server";
+import { PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { getConnection } from "@/lib/solana/connection";
+import { getReadOnlyClient } from "@/lib/predict/client";
+import { categorizeMarket } from "@/lib/predict/markets";
+import { MUSDC_MINT } from "@/lib/predict/constants";
+import { calcCopyAmount, copyIdempotencyKey } from "@/lib/copy/engine";
 import { walletUuid } from "@/lib/supabase/server";
-import { err, json, requireSession, serviceOr503, validWallet } from "@/lib/api/http";
+import { err, json, readJson, requireSession, serviceOr503, validWallet } from "@/lib/api/http";
 
 export const dynamic = "force-dynamic";
 
@@ -95,4 +102,307 @@ export async function GET(req: NextRequest) {
       };
     }),
   });
+}
+
+const BUY_DIRECTIONS = ["usdcToYes", "usdcToNo"] as const;
+
+/**
+ * Current copy exposure for a follower, using the ONE definition shared
+ * with /api/trades/record and /api/copy/execute: every pending/approved/
+ * executed copy event counts at its executed amount once executed, else
+ * its proposed amount.
+ */
+function exposureOf(
+  events: { executed_amount_micro: number | null; proposed_amount_micro: number | null }[] | null,
+): number {
+  return (events ?? []).reduce(
+    (sum, e) => sum + (e.executed_amount_micro ?? e.proposed_amount_micro ?? 0),
+    0,
+  );
+}
+
+/**
+ * The follower's on-chain mUSDC balance, read from their associated token
+ * account (the same source the client-side balance hook reads). Returns
+ * null when the balance cannot be read (RPC failure) — the caller then
+ * skips the balance check rather than rejecting on an unreadable balance.
+ * A wallet with no token account yet genuinely holds 0 mUSDC.
+ */
+async function followerMusdcBalanceMicro(
+  connection: ReturnType<typeof getConnection>,
+  followerWallet: string,
+): Promise<number | null> {
+  try {
+    const ata = getAssociatedTokenAddressSync(MUSDC_MINT, new PublicKey(followerWallet));
+    const info = await connection.getAccountInfo(ata);
+    if (info === null) return 0;
+    const bal = await connection.getTokenAccountBalance(ata);
+    const n = Number(bal.value.amount);
+    return Number.isSafeInteger(n) && n >= 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * POST /api/copy/opportunities — create a pending copy opportunity for a
+ * leader trade that is ALREADY OPEN (a position the leader holds), so a
+ * follower can copy it even though no new leader trade was recorded after
+ * they followed. This is the manual counterpart of the automatic proposals
+ * POST /api/trades/record creates when a leader buy is recorded: same
+ * buy-only rule, same sizing (copy engine), same one-event-per-trade
+ * idempotency — only the trigger differs (follower request, not a new
+ * leader trade).
+ *
+ * SIWS session required; the follower is always the session wallet.
+ * Body: { leaderTradeId }. Nothing else is trusted from the client — all
+ * sizing is derived server-side from the leader trade, the follower's
+ * enabled copy settings, and their current copy exposure.
+ *
+ * Validation, in order: (1) leader trade exists (404) and is a recorded
+ * BUY — sells and copies-of-copies are rejected; (2) the trade's wallet is
+ * the leader and is not the follower (no self-copy); (3) the market is
+ * still open (resolved = false and end_ts in the future) — a missing
+ * markets row is indexed from the chain first, the way /api/trades/record
+ * does it; (4) the follower has ENABLED copy settings for this leader;
+ * (5) sizing via the copy engine — rejected below the minimum trade, or
+ * above the follower's on-chain mUSDC balance when that balance is
+ * readable; (6) no duplicate pending/approved/executed event for this
+ * leader trade + follower.
+ *
+ * On success: 201 with { opportunity } shaped exactly like one GET entry.
+ * No migration: copy_events already carries every column this insert
+ * needs (leader_trade_id, follower_id, leader_id, market_id,
+ * proposed_amount_micro, status, idempotency_key).
+ */
+export async function POST(req: NextRequest) {
+  const [session, unauthorized] = requireSession(req);
+  if (!session) return unauthorized;
+  const [sb, notConfigured] = serviceOr503();
+  if (!sb) return notConfigured;
+  const body = await readJson(req);
+
+  const leaderTradeId = typeof body.leaderTradeId === "string" ? body.leaderTradeId : "";
+  if (!leaderTradeId) return err("leaderTradeId is required.", 400);
+
+  const followerId = walletUuid(session.walletAddress);
+
+  // (1) Leader trade must exist and be a recorded BUY.
+  const { data: leaderTrade, error: tradeError } = await sb
+    .from("trades")
+    .select("id, wallet_id, wallet_address, market_id, side, direction, amount_micro, is_copy")
+    .eq("id", leaderTradeId)
+    .maybeSingle();
+  if (tradeError) return err(`Leader trade lookup failed: ${tradeError.message}`, 500);
+  if (!leaderTrade) return err("Leader trade not found.", 404);
+  if (leaderTrade.is_copy) {
+    return err("Leader trade is itself a copy; copies cannot be copied.", 400);
+  }
+  if (!(BUY_DIRECTIONS as readonly string[]).includes(leaderTrade.direction)) {
+    return err("Leader trade is a sell; only buys can be copied.", 400);
+  }
+
+  // (2) The trade's wallet is the leader; no self-copy.
+  const leaderWallet = leaderTrade.wallet_address;
+  if (!leaderWallet) return err("Leader trade has no wallet address.", 500);
+  if (leaderWallet === session.walletAddress) {
+    return err("You cannot copy your own trade.", 400);
+  }
+  const leaderId = leaderTrade.wallet_id ?? walletUuid(leaderWallet);
+
+  // (3) Market must still be open: resolved = false and end_ts in the
+  // future. A missing markets row is indexed from the chain first, the
+  // same way /api/trades/record does it.
+  let marketName: string;
+  const { data: marketRow, error: marketError } = await sb
+    .from("markets")
+    .select("market_id, name, resolved, end_ts")
+    .eq("market_id", leaderTrade.market_id)
+    .maybeSingle();
+  if (marketError) return err(`Market lookup failed: ${marketError.message}`, 500);
+  if (!marketRow) {
+    const client = getReadOnlyClient(getConnection());
+    let marketPda: PublicKey;
+    try {
+      marketPda = client.marketPda(leaderTrade.market_id);
+    } catch {
+      return err(`Could not derive a market PDA for market ${leaderTrade.market_id}.`, 400);
+    }
+    const account = await client.fetchMarket(marketPda).catch(() => null);
+    if (!account) {
+      return err(
+        `Market ${leaderTrade.market_id} was not found on-chain; cannot create a copy opportunity.`,
+        400,
+      );
+    }
+    marketName = new TextDecoder()
+      .decode(new Uint8Array(account.name))
+      .replace(/\0/g, "")
+      .trim();
+    const category = categorizeMarket(marketName);
+    const { error: indexError } = await sb.from("markets").upsert(
+      {
+        market_id: leaderTrade.market_id,
+        market_pda: marketPda.toBase58(),
+        name: marketName,
+        authority: account.authority.toBase58(),
+        category,
+        end_ts: new Date(account.endTs.toNumber() * 1000).toISOString(),
+        resolved: account.resolved,
+        winning_side: account.winningSide,
+      },
+      { onConflict: "market_id" },
+    );
+    if (indexError) return err(`Could not index market: ${indexError.message}`, 500);
+    if (account.resolved) {
+      return err(`Market ${leaderTrade.market_id} is resolved; the copy opportunity has expired.`, 400);
+    }
+    if (account.endTs.toNumber() * 1000 <= Date.now()) {
+      return err(`Market ${leaderTrade.market_id} has expired; the copy opportunity has expired.`, 400);
+    }
+  } else {
+    marketName = marketRow.name;
+    if (marketRow.resolved) {
+      return err(`Market ${leaderTrade.market_id} is resolved; the copy opportunity has expired.`, 400);
+    }
+    if (!marketRow.end_ts || new Date(marketRow.end_ts).getTime() <= Date.now()) {
+      return err(`Market ${leaderTrade.market_id} has expired; the copy opportunity has expired.`, 400);
+    }
+  }
+
+  // (4) Follower must have ENABLED copy settings for this leader.
+  const { data: settings, error: settingsError } = await sb
+    .from("copy_settings")
+    .select("*")
+    .eq("follower_id", followerId)
+    .eq("leader_id", leaderId)
+    .eq("enabled", true)
+    .maybeSingle();
+  if (settingsError) return err(`Copy settings lookup failed: ${settingsError.message}`, 500);
+  if (!settings) {
+    return err("Copy trading is not enabled for this leader.", 400);
+  }
+  for (const [label, value] of [
+    ["max_per_trade_micro", settings.max_per_trade_micro],
+    ["min_trade_micro", settings.min_trade_micro],
+    ["max_exposure_micro", settings.max_exposure_micro],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      return err(`Copy settings have an invalid ${label}.`, 500);
+    }
+  }
+  if (
+    !Number.isSafeInteger(settings.copy_ratio_bps) ||
+    settings.copy_ratio_bps < 0 ||
+    settings.copy_ratio_bps > 10_000
+  ) {
+    return err("Copy settings have an invalid copy_ratio_bps.", 500);
+  }
+
+  // (5) Sizing via the copy engine, with the execute route's exposure
+  // definition. Rejected below the minimum trade, or above the follower's
+  // on-chain mUSDC balance when that balance is readable.
+  const { data: followerEvents, error: exposureError } = await sb
+    .from("copy_events")
+    .select("proposed_amount_micro, executed_amount_micro, status")
+    .eq("follower_id", followerId)
+    .in("status", ["pending", "approved", "executed"]);
+  if (exposureError) {
+    return err(`Could not read follower copy exposure: ${exposureError.message}`, 500);
+  }
+  const currentExposure = exposureOf(followerEvents);
+  const proposed = calcCopyAmount(
+    leaderTrade.amount_micro,
+    {
+      copyRatioBps: settings.copy_ratio_bps,
+      maxPerTradeMicro: settings.max_per_trade_micro,
+      maxExposureMicro: settings.max_exposure_micro,
+      minTradeMicro: settings.min_trade_micro,
+      categories: settings.categories,
+      enabled: settings.enabled,
+    },
+    currentExposure,
+  );
+  if (proposed < settings.min_trade_micro) {
+    return err(
+      `Proposed copy size ${proposed} micro is below the minimum trade size ${settings.min_trade_micro} micro.`,
+      400,
+    );
+  }
+  const balance = await followerMusdcBalanceMicro(getConnection(), session.walletAddress);
+  if (balance !== null && proposed > balance) {
+    return err(
+      `Insufficient mUSDC balance for the proposed copy size ${proposed} micro; balance is ${balance} micro.`,
+      400,
+    );
+  }
+
+  // (6) Duplicate check: one opportunity per leader trade + follower.
+  const { data: existing, error: duplicateError } = await sb
+    .from("copy_events")
+    .select("id")
+    .eq("leader_trade_id", leaderTrade.id)
+    .eq("follower_id", followerId)
+    .in("status", ["pending", "approved", "executed"])
+    .maybeSingle();
+  if (duplicateError) return err(`Copy event lookup failed: ${duplicateError.message}`, 500);
+  if (existing) {
+    return err("A copy opportunity already exists for this leader trade.", 400);
+  }
+
+  // Insert exactly one pending event, with the same columns (and the same
+  // "<leader_trade_id>:<follower_id>" idempotency key) the record_trade
+  // RPC uses for its proposals.
+  const { data: inserted, error: insertError } = await sb
+    .from("copy_events")
+    .insert({
+      leader_trade_id: leaderTrade.id,
+      follower_id: followerId,
+      leader_id: leaderId,
+      market_id: leaderTrade.market_id,
+      proposed_amount_micro: proposed,
+      status: "pending",
+      idempotency_key: copyIdempotencyKey(leaderTrade.id, followerId),
+    })
+    .select("id, leader_trade_id, market_id, proposed_amount_micro, status, created_at")
+    .single();
+  if (insertError) {
+    if (insertError.code === "23505") {
+      // A concurrent request created it first.
+      return err("A copy opportunity already exists for this leader trade.", 400);
+    }
+    return err(`Could not create copy opportunity: ${insertError.message}`, 500);
+  }
+  if (!inserted) return err("Could not create copy opportunity.", 500);
+
+  const { data: leaderProfile } = await sb
+    .from("profiles")
+    .select("username, display_name")
+    .eq("id", leaderId)
+    .maybeSingle();
+
+  return json(
+    {
+      opportunity: {
+        event: {
+          id: inserted.id,
+          leader_trade_id: inserted.leader_trade_id,
+          market_id: inserted.market_id,
+          proposed_amount_micro: inserted.proposed_amount_micro,
+          status: inserted.status,
+          created_at: inserted.created_at,
+        },
+        leaderTrade: {
+          side: leaderTrade.side,
+          amount_micro: leaderTrade.amount_micro,
+          wallet_address: leaderTrade.wallet_address,
+        },
+        market: { name: marketName },
+        leader: leaderProfile
+          ? { username: leaderProfile.username, display_name: leaderProfile.display_name }
+          : null,
+      },
+    },
+    201,
+  );
 }

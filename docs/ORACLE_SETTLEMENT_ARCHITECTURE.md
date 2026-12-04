@@ -824,6 +824,22 @@ signing (`/tmp/builder-keypair.json`, 0600) was shredded after the
 deploy work; the secret lives only in `.env.local`
 (`BUILDER_WALLET_SECRET`).
 
+### 12.12 User-facing disclosure wording
+
+The in-app disclosure (`src/components/Disclaimer.tsx`, `DISCLOSURE_TEXT`)
+must match this text verbatim — never edit one without the other. The
+second line changed 2026-12-04 when the dispute lifecycle went live: it
+used to end "There is no dispute process in this demo." — that is no longer
+true for oracle-settled (wrapper) markets, which can be challenged before
+settlement (§12.5); creator-resolved markets still have no dispute process.
+
+- "Devnet demo — play money only. All balances are mock USDC (mUSDC) on Solana Devnet. They have no monetary value and can never be withdrawn or converted."
+- "Resolution depends on the market: markets created here through /create-oracle settle by Pyth Network oracle price and no one can change the outcome; other PREDICT markets listed in Discover are resolved manually by their creator (or designated resolver) — check the badge on each market. Oracle-settled markets can be challenged before they settle (bond-backed, decided on-chain); creator-resolved markets have no dispute process."
+- "No external audit. The PREDICT protocol documentation currently identifies the absence of an external audit. MirrorMarkets itself has not been audited. Do not use it with real funds. This application is a hackathon demonstration on Devnet only and is not mainnet-ready."
+
+The About page's "Resolution depends on the market" limitation line carries
+the same dispute sentence in its own words and must be updated with it.
+
 ## Appendix — evidence log
 
 | Check | Method | Result | When |

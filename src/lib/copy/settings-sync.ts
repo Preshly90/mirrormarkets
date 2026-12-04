@@ -159,6 +159,51 @@ export function usableMaxExposureMicro(value: unknown): number {
   return usablePositiveMicro(value, DEMO_COPY_PRESET.maxExposureMicro);
 }
 
+export const COPY_SETTINGS_STORAGE_KEY = "mirror-copy-settings";
+
+/**
+ * Read the follower's copy settings from this browser's localStorage,
+ * falling back to the demo preset (50% / 5 / 25 / Crypto / manual) when
+ * nothing is saved or the saved row is unusable. Same loader the /copy
+ * page uses inline — shared so the trader profile can hand the same
+ * settings to CopyModal without duplicating the stale-0 self-heal.
+ * Pure apart from the localStorage read; safe to call when localStorage
+ * is absent (returns the preset).
+ */
+export function loadLocalCopySettings(): CopySettings {
+  try {
+    const raw =
+      typeof localStorage === "undefined"
+        ? null
+        : localStorage.getItem(COPY_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<CopySettings>;
+      return {
+        copyRatioBps: parsed.copyRatioBps ?? DEMO_COPY_PRESET.copyRatioBps,
+        // A stale 0 (saved by the old inputs, which wrote 0 when a field
+        // was cleared) is not a usable amount — see usable*Micro.
+        maxPerTradeMicro: usableMaxPerTradeMicro(parsed.maxPerTradeMicro),
+        maxExposureMicro: usableMaxExposureMicro(parsed.maxExposureMicro),
+        // A stale 0 (saved by the old input, which wrote 0 when the field
+        // was cleared) is not a usable minimum — see usableMinTradeMicro.
+        minTradeMicro: usableMinTradeMicro(parsed.minTradeMicro),
+        categories: parsed.categories ?? [...DEMO_COPY_PRESET.categories],
+        enabled: parsed.enabled ?? true,
+      };
+    }
+  } catch {
+    /* fall through to preset */
+  }
+  return {
+    copyRatioBps: DEMO_COPY_PRESET.copyRatioBps,
+    maxPerTradeMicro: DEMO_COPY_PRESET.maxPerTradeMicro,
+    maxExposureMicro: DEMO_COPY_PRESET.maxExposureMicro,
+    minTradeMicro: DEMO_COPY_PRESET.minTradeMicro,
+    categories: [...DEMO_COPY_PRESET.categories],
+    enabled: true,
+  };
+}
+
 /**
  * Parse one copy_settings row (snake_case, as returned by GET
  * /api/copy/settings) into CopySettings. Returns null when the row is not a

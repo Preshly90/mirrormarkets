@@ -1,8 +1,8 @@
 /**
- * Disclosure — verbatim text from ARCHITECTURE.md §7.1.
+ * Disclosure — verbatim text from ARCHITECTURE.md §12.12.
  * Shown in: the footer (every page), the About page, the market-detail page
  * above the trade ticket, and the copy-trade approval modal.
- * Never edit the wording here without updating ARCHITECTURE.md §7.1 too.
+ * Never edit the wording here without updating ARCHITECTURE.md §12.12 too.
  *
  * Dismissal: every instance is dismissible — a reader can close the notice
  * once read and it stays closed in that browser (localStorage, one shared
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils/cn";
 
 export const DISCLOSURE_TEXT = [
   "Devnet demo — play money only. All balances are mock USDC (mUSDC) on Solana Devnet. They have no monetary value and can never be withdrawn or converted.",
-  "Resolution depends on the market: markets created here through /create-oracle settle by Pyth Network oracle price and no one can change the outcome; other PREDICT markets listed in Discover are resolved manually by their creator (or designated resolver) — check the badge on each market. There is no dispute process in this demo.",
+  "Resolution depends on the market: markets created here through /create-oracle settle by Pyth Network oracle price and no one can change the outcome; other PREDICT markets listed in Discover are resolved manually by their creator (or designated resolver) — check the badge on each market. Oracle-settled markets can be challenged before they settle (bond-backed, decided on-chain); creator-resolved markets have no dispute process.",
   "No external audit. The PREDICT protocol documentation currently identifies the absence of an external audit. MirrorMarkets itself has not been audited. Do not use it with real funds. This application is a hackathon demonstration on Devnet only and is not mainnet-ready.",
 ] as const;
 
