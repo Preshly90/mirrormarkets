@@ -247,9 +247,9 @@ export default function LeaderboardPage() {
       <div className="rounded-2xl border border-slate-500/20 bg-[#0B1220] p-5 sm:p-6">
         <h2 className="text-lg font-semibold tracking-tight text-slate-100">Demo wallets (illustrative)</h2>
         <p className="mt-1 text-sm text-slate-400">
-          The three demo wallets for the judge walkthrough. They are illustrative demo
-          accounts, not organic users, so they are not ranked on any board — but their
-          on-chain history, where it exists, is real. Open a profile to see it.
+          The three demo wallets are illustrative demo accounts, not organic users,
+          so they are not ranked on any board — but their on-chain history, where it
+          exists, is real. Open a profile to see it.
         </p>
         <ul className="mt-4 space-y-2 text-sm">
           {DEMO_WALLETS.map((w) => (

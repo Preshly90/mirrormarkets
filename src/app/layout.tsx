@@ -10,6 +10,7 @@ import { WalletBar } from "@/components/WalletBar";
 import { Disclaimer } from "@/components/Disclaimer";
 import { FooterDisclosures } from "@/components/FooterDisclosures";
 import { MirrorMark } from "@/components/MirrorMark";
+import { SiteNav } from "@/components/SiteNav";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -26,16 +27,6 @@ export const metadata: Metadata = {
   description:
     "Social prediction trading on Solana Devnet (PREDICT pm-AMM). Discover markets, trade YES/NO with play-money mUSDC, follow forecasters, and copy their trades with your own wallet.",
 };
-
-const NAV = [
-  { href: "/discover", label: "Discover" },
-  { href: "/create-oracle", label: "Create oracle" },
-  { href: "/traders", label: "Traders" },
-  { href: "/copy", label: "Copy" },
-  { href: "/portfolio", label: "Portfolio" },
-  { href: "/leaderboard", label: "Leaderboard" },
-  { href: "/about", label: "About" },
-];
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -71,19 +62,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
                 {/* Wallet-not-installed notice (only renders when a selected
                     wallet is missing or a connect attempt failed). */}
                 <WalletConnectNotice />
-                {/* Row 2: nav scrolls horizontally on a phone instead of
-                    wrapping and pushing the button around. */}
-                <nav className="mt-2 flex items-center gap-1 overflow-x-auto pb-1 text-sm sm:flex-wrap sm:overflow-visible">
-                  {NAV.map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className="shrink-0 whitespace-nowrap rounded-lg px-3 py-2 text-slate-300 hover:bg-white/5 hover:text-white"
-                    >
-                      {item.label}
-                    </Link>
-                  ))}
-                </nav>
+                {/* Row 2: pill navigation (src/components/SiteNav) — scrolls
+                    horizontally on a phone instead of wrapping and pushing
+                    the button around. */}
+                <SiteNav />
               </div>
             </header>
 

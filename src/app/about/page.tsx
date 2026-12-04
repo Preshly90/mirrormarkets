@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { Disclaimer } from "@/components/Disclaimer";
 import { supabaseConfigured } from "@/lib/config";
 
@@ -45,12 +44,12 @@ export default function AboutPage() {
         <h2 className="text-lg font-bold text-slate-50">How it works</h2>
         <ol className="mt-2 max-w-3xl list-decimal space-y-2 pl-6 text-sm leading-relaxed text-slate-300">
           <li>
-            <strong className="text-slate-100">Try Demo</strong> provisions a Devnet burner
-            wallet in your browser (key in localStorage — devnet play money only). The
-            faucet tops it up with 1,000 mUSDC. It does not add SOL, which every trade
-            needs for the network fee. If you connect your own wallet instead, you
-            can claim the same 1,000 mUSDC manually from the WalletBar — once per
-            hour, SOL not included.
+            <strong className="text-slate-100">Demo wallet</strong> — a Devnet burner
+            wallet is provisioned automatically in your browser (key in localStorage
+            — devnet play money only). The faucet tops it up with 1,000 mUSDC. It
+            does not add SOL, which every trade needs for the network fee. If you
+            connect your own wallet instead, you can claim the same 1,000 mUSDC
+            manually from the WalletBar — once per hour, SOL not included.
           </li>
           <li>
             <strong className="text-slate-100">Discover</strong> lists live PREDICT markets
@@ -114,30 +113,6 @@ export default function AboutPage() {
         </ul>
       </section>
 
-      <section>
-        <h2 className="text-lg font-bold text-slate-50">Judge demo</h2>
-        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">
-          The 10-step judge walkthrough — landing → Try Demo → Trader A&apos;s profile →
-          Follow → copy settings → leader trade → feed → copy → verify both signatures →
-          portfolio — is documented with exact clicks and expected outcomes in{" "}
-          <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[0.9em]">docs/JUDGE_DEMO.md</code>{" "}
-          in the repo.
-        </p>
-        <div className="mt-4 flex flex-wrap gap-3">
-          <Link
-            href="/discover"
-            className="rounded-md bg-green-500 px-4 py-2 font-semibold text-white hover:bg-green-600"
-          >
-            Discover markets
-          </Link>
-          <Link
-            href="/copy"
-            className="rounded-md border border-slate-500/30 px-4 py-2 font-semibold text-slate-100 hover:border-green-400/50 hover:text-green-300"
-          >
-            Copy trading
-          </Link>
-        </div>
-      </section>
     </div>
   );
 }

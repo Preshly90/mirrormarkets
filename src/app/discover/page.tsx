@@ -3,7 +3,10 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useMarkets } from "@/hooks/useMarkets";
+import { useFeed } from "@/hooks/useFeed";
 import { MarketCard } from "@/components/MarketCard";
+import { FeedList } from "@/components/FeedList";
+import { FollowBand } from "@/components/FollowBand";
 import { EmptyState } from "@/components/EmptyState";
 import { getSupabase } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils/cn";
@@ -14,6 +17,7 @@ const CATEGORIES = ["All", "Crypto", "Sports", "Politics", "Tech", "Other"];
 
 export default function DiscoverPage() {
   const { markets, loading, error, updatedAt, refresh } = useMarkets();
+  const { items: feedItems, loading: feedLoading } = useFeed(null);
   const [tab, setTab] = useState<Tab>("trending");
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
@@ -70,6 +74,10 @@ export default function DiscoverPage() {
 
   return (
     <div className="space-y-8">
+      {/* Follow top traders — hero-level band, first on the landing page:
+          following profitable forecasters is the main selling point. */}
+      <FollowBand />
+
       <div>
         <h1 className="text-3xl font-bold tracking-tight text-slate-50">Discover markets</h1>
         <p className="mt-1 max-w-2xl text-sm leading-relaxed text-slate-400">
@@ -178,6 +186,23 @@ export default function DiscoverPage() {
           ))}
         </div>
       )}
+
+      {/* Live activity — recent verified trades from across MirrorMarkets
+          (platform-wide, not just traders you follow). */}
+      <section>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-xl font-bold tracking-tight text-slate-50">Live activity</h2>
+          <Link href="/copy" className="text-sm font-semibold text-green-400 hover:text-green-300">
+            Copy trading →
+          </Link>
+        </div>
+        <p className="mt-1 text-sm text-slate-400">
+          Recent verified trades from across MirrorMarkets.
+        </p>
+        <div className="mt-5">
+          <FeedList items={feedItems} loading={feedLoading} scope="platform" />
+        </div>
+      </section>
     </div>
   );
 }
