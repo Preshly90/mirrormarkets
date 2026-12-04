@@ -230,13 +230,15 @@ pub struct ResolveDispute<'info> {
     #[account(mut)]
     pub bond_ata: Box<Account<'info, TokenAccount>>,
 
-    /// Challenger's collateral ATA (bond destination when upheld).
+    /// Bond destination ATA: the challenger's collateral ATA when the
+    /// dispute is upheld, the creator's when it is rejected. A single
+    /// account is required (not one per party) because the challenger
+    /// may BE the creator — two mutable accounts for the same ATA
+    /// pubkey are rejected by Anchor as ConstraintDuplicateMutableAccount
+    /// before the handler runs. The handler checks `owner`/`mint`
+    /// against the party implied by the `upheld` argument.
     #[account(mut)]
-    pub challenger_ata: Box<Account<'info, TokenAccount>>,
-
-    /// Creator's collateral ATA (bond destination when rejected).
-    #[account(mut)]
-    pub creator_ata: Box<Account<'info, TokenAccount>>,
+    pub bond_destination_ata: Box<Account<'info, TokenAccount>>,
 
     pub token_program: Program<'info, Token>,
 }
@@ -281,24 +283,20 @@ pub fn resolve_dispute(ctx: Context<ResolveDispute>, upheld: bool) -> Result<()>
         now <= ctx.accounts.dispute.deadline_ts,
         SettlementError::InvalidDispute
     );
-    // Bond destinations must match the recorded parties and the bond mint.
+    // Bond destination must match the party implied by the outcome and
+    // the bond mint. (Upheld -> challenger; rejected -> creator.)
+    let expected_owner = if upheld {
+        ctx.accounts.dispute.challenger
+    } else {
+        ctx.accounts.config.creator_wallet
+    };
     require_keys_eq!(
-        ctx.accounts.challenger_ata.owner,
-        ctx.accounts.dispute.challenger,
+        ctx.accounts.bond_destination_ata.owner,
+        expected_owner,
         SettlementError::InvalidMarketAccount
     );
     require_keys_eq!(
-        ctx.accounts.creator_ata.owner,
-        ctx.accounts.config.creator_wallet,
-        SettlementError::InvalidMarketAccount
-    );
-    require_keys_eq!(
-        ctx.accounts.challenger_ata.mint,
-        ctx.accounts.bond_ata.mint,
-        SettlementError::InvalidMarketAccount
-    );
-    require_keys_eq!(
-        ctx.accounts.creator_ata.mint,
+        ctx.accounts.bond_destination_ata.mint,
         ctx.accounts.bond_ata.mint,
         SettlementError::InvalidMarketAccount
     );
@@ -307,25 +305,14 @@ pub fn resolve_dispute(ctx: Context<ResolveDispute>, upheld: bool) -> Result<()>
         SettlementError::InvalidBondAmount
     );
 
-    if upheld {
-        pay_bond(
-            &ctx.accounts.bond_ata.to_account_info(),
-            &ctx.accounts.dispute.to_account_info(),
-            &ctx.accounts.challenger_ata.to_account_info(),
-            &ctx.accounts.dispute.market_pda,
-            ctx.bumps.dispute,
-            ctx.accounts.dispute.bond_amount,
-        )?;
-    } else {
-        pay_bond(
-            &ctx.accounts.bond_ata.to_account_info(),
-            &ctx.accounts.dispute.to_account_info(),
-            &ctx.accounts.creator_ata.to_account_info(),
-            &ctx.accounts.dispute.market_pda,
-            ctx.bumps.dispute,
-            ctx.accounts.dispute.bond_amount,
-        )?;
-    }
+    pay_bond(
+        &ctx.accounts.bond_ata.to_account_info(),
+        &ctx.accounts.dispute.to_account_info(),
+        &ctx.accounts.bond_destination_ata.to_account_info(),
+        &ctx.accounts.dispute.market_pda,
+        ctx.bumps.dispute,
+        ctx.accounts.dispute.bond_amount,
+    )?;
 
     let dispute = &mut ctx.accounts.dispute;
     dispute.status = if upheld {

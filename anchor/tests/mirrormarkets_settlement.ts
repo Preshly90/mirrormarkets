@@ -121,6 +121,8 @@ describe("mirrormarkets_settlement", function () {
   // Phase 2 markets.
   const M11 = 1011, M12 = 1012, M13 = 1013, M14 = 1014, M15 = 1015,
     M16 = 1016, M17 = 1017, M18 = 1018, M19 = 1019;
+  // Self-challenge markets (challenger == creator).
+  const M20 = 1020, M21 = 1021;
 
   const marketPda = (id: number) => pmAmmSdk.deriveMarketPda(PM_AMM_ID, id);
   const authorityPda = (id: number) =>
@@ -404,7 +406,9 @@ describe("mirrormarkets_settlement", function () {
       .rpc();
   }
 
-  /** Adjudicate a dispute (adjudicator key only). */
+  /** Adjudicate a dispute (adjudicator key only). Single bond
+   *  destination: challenger when upheld, creator when rejected —
+   *  the two may be the same wallet (self-challenge). */
   async function resolveDispute(
     marketId: number,
     upheld: boolean,
@@ -412,6 +416,7 @@ describe("mirrormarkets_settlement", function () {
   ) {
     const market = marketPda(marketId);
     const dispute = disputePda(market);
+    const destination = upheld ? challengerKp.publicKey : creator.publicKey;
     return await program.methods
       .resolveDispute(upheld)
       .accountsPartial({
@@ -420,8 +425,7 @@ describe("mirrormarkets_settlement", function () {
         config: configPda(market),
         globalConfig,
         bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
-        challengerAta: getAssociatedTokenAddressSync(mockMint, challengerKp.publicKey),
-        creatorAta: getAssociatedTokenAddressSync(mockMint, creator.publicKey),
+        bondDestinationAta: getAssociatedTokenAddressSync(mockMint, destination),
         tokenProgram: TOKEN_PROGRAM_ID,
       })
       .signers([adjudicator])
@@ -605,6 +609,12 @@ describe("mirrormarkets_settlement", function () {
     // M19: refund market, escrow 10 mUSDC, long timeout — refund opens
     // via an UPHELD dispute, not via the timeout.
     await createOracleMarket({ ...base, marketId: M19, operator: { above: {} }, targetPrice: 70_000_000, refundEscrowAmount: 10_000_000 });
+    // M20/M21: self-challenge markets (challenger == creator). The
+    // creator challenges their own market in the test below; both
+    // resolve paths must work when the two bond destinations are the
+    // same ATA (ConstraintDuplicateMutableAccount regression).
+    await createOracleMarket({ ...base, marketId: M20, operator: { above: {} }, targetPrice: 70_000_000 });
+    await createOracleMarket({ ...base, marketId: M21, operator: { above: {} }, targetPrice: 70_000_000 });
 
     // M16: challenge now so its window expires during the wait.
     await challenge(M16, traderA);
@@ -1216,8 +1226,7 @@ describe("mirrormarkets_settlement", function () {
           config: configPda(market),
           globalConfig,
           bondAta: getAssociatedTokenAddressSync(mockMint, dispute, true),
-          challengerAta: getAssociatedTokenAddressSync(mockMint, traderA.publicKey),
-          creatorAta: creatorUsdcAta,
+          bondDestinationAta: creatorUsdcAta,
           tokenProgram: TOKEN_PROGRAM_ID,
         })
         .signers([attacker])
@@ -1341,6 +1350,53 @@ describe("mirrormarkets_settlement", function () {
     await claimRefund(M19, traderA);
     assert.isAbove((await tokenBalance(aUsdcAta)) - aBefore, 0, "A refunded after upheld dispute");
     assert.equal(await tokenBalance(getAssociatedTokenAddressSync(m19Yes, traderA.publicKey)), 0, "A's YES burned");
+  });
+
+  it("phase 2 §4.1: self-challenge (challenger == creator) resolves both ways", async () => {
+    // Regression: the old ResolveDispute took two mutable ATAs
+    // (challenger + creator); when the creator challenged their own
+    // market both were the same ATA and Anchor rejected the call with
+    // ConstraintDuplicateMutableAccount before the handler ran. The
+    // single bondDestinationAta must make both outcomes work.
+    const creatorUsdcAta = getAssociatedTokenAddressSync(mockMint, creator.publicKey);
+
+    // M20 — rejected: bond goes to the creator (who is also the
+    // challenger), so the creator's balance returns to its pre-challenge
+    // level and settlement unblocks.
+    const cBefore20 = await tokenBalance(creatorUsdcAta);
+    await challenge(M20, creator);
+    assert.equal(
+      (await tokenBalance(creatorUsdcAta)) - cBefore20,
+      -5_000_000,
+      "challenge posts the 5 mUSDC bond"
+    );
+    const bondAta20 = getAssociatedTokenAddressSync(mockMint, disputePda(marketPda(M20)), true);
+    assert.equal(await tokenBalance(bondAta20), 5_000_000, "bond held in custody");
+    await resolveDispute(M20, false, creator);
+    const d20 = await fetchDispute(M20);
+    assert.isDefined((d20.status as any).rejected, "self-challenged dispute should be Rejected");
+    assert.equal(await tokenBalance(bondAta20), 0, "bond ATA drained on resolution");
+    assert.equal(
+      await tokenBalance(creatorUsdcAta),
+      cBefore20,
+      "rejected self-challenge bond returns to the creator"
+    );
+    await settle(M20, pxSol);
+    assert.isDefined(((await fetchConfig(M20)).status as any).settled);
+
+    // M21 — upheld: bond returns to the challenger (who is also the
+    // creator), settlement stays blocked, refund path opens.
+    const cBefore21 = await tokenBalance(creatorUsdcAta);
+    await challenge(M21, creator);
+    await resolveDispute(M21, true, creator);
+    const d21 = await fetchDispute(M21);
+    assert.isDefined((d21.status as any).upheld, "self-challenged dispute should be Upheld");
+    assert.equal(
+      await tokenBalance(creatorUsdcAta),
+      cBefore21,
+      "upheld self-challenge bond returns to the challenger"
+    );
+    await expectFail(settle(M21, pxSol), "DisputeActive");
   });
 
   it("events: SettlementEvents carry price/time/outcome/fallback", async () => {

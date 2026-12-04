@@ -1624,8 +1624,14 @@ export async function buildResolveDisputeInstruction(
       config: configPda,
       globalConfig: globalConfigPda,
       bondAta: getAssociatedTokenAddressSync(MUSDC_MINT, disputePdaAddr, true),
-      challengerAta: getAssociatedTokenAddressSync(MUSDC_MINT, input.challenger),
-      creatorAta: getAssociatedTokenAddressSync(MUSDC_MINT, input.creator),
+      // Single bond destination: challenger when upheld, creator when
+      // rejected. The challenger may BE the creator, so two separate
+      // mutable ATAs would be the same pubkey and Anchor rejects the
+      // duplicate before the handler runs.
+      bondDestinationAta: getAssociatedTokenAddressSync(
+        MUSDC_MINT,
+        input.upheld ? input.challenger : input.creator,
+      ),
       tokenProgram: TOKEN_PROGRAM_ID,
     })
     .instruction();

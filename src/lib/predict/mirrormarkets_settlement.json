@@ -1227,16 +1227,15 @@
           "writable": true
         },
         {
-          "name": "challenger_ata",
+          "name": "bond_destination_ata",
           "docs": [
-            "Challenger's collateral ATA (bond destination when upheld)."
-          ],
-          "writable": true
-        },
-        {
-          "name": "creator_ata",
-          "docs": [
-            "Creator's collateral ATA (bond destination when rejected)."
+            "Bond destination ATA: the challenger's collateral ATA when the",
+            "dispute is upheld, the creator's when it is rejected. A single",
+            "account is required (not one per party) because the challenger",
+            "may BE the creator — two mutable accounts for the same ATA",
+            "pubkey are rejected by Anchor as ConstraintDuplicateMutableAccount",
+            "before the handler runs. The handler checks `owner`/`mint`",
+            "against the party implied by the `upheld` argument."
           ],
           "writable": true
         },

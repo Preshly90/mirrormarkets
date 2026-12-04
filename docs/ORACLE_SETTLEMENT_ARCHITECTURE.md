@@ -4,7 +4,7 @@
 **Scope:** Can Pyth Network oracle settlement replace creator-controlled resolution for MirrorMarkets' PREDICT pm-AMM markets, and if so, by extension or by fork?
 **Status:** Research only. No code was changed, nothing was deployed, no wallet signed anything.
 **Update 2026-12-02 ~09:10 WAT:** the wrapper was built, deployed (program `CiE1Htbx1CobxFiSH5u8NrEEc2mKN47oUgjokkXRo3gM`) and verified end to end on Devnet — two oracle markets settled live (see `docs/TRACTION.md`). Per the user's 2026-12-02 requirement the app offers oracle-settled creation only (there was never a plain create path in the UI); the "alongside the existing creator-resolved flow — do not remove it" guidance in §8 and the schedule section is superseded for the app's offered creation flow. Seeded demo markets in `scripts/` remain dev-only seeding for trading liquidity, not an in-app path.
-**Update 2026-12-04:** Phase 2 audit remediation implemented (§12) — global policy config, Pyth verification-level enforcement + full-VAA two-transaction settlement, deterministic boundary observation rule, pause-authority restriction + rotation, dispute lifecycle (adjudication pending provider verification), creator-funded refund escrow, feed allowlist + approved collateral, explicit timing bounds + checked arithmetic. Per-market config layout unchanged. **DEPLOYED to devnet 2026-12-04 (SBPF v3 build — SIMD-0500; see §12.11) and verified live end to end for create / dispute / refund; the live settle + claim path is still blocked on the missing Hermes API key (`PYTH_API_KEY`, a user signup step) — see §12.11.**
+**Update 2026-12-04:** Phase 2 audit remediation implemented (§12) — global policy config, Pyth verification-level enforcement + full-VAA two-transaction settlement, deterministic boundary observation rule, pause-authority restriction + rotation, dispute lifecycle (adjudication pending provider verification), creator-funded refund escrow, feed allowlist + approved collateral, explicit timing bounds + checked arithmetic. Per-market config layout unchanged. **DEPLOYED to devnet 2026-12-04 (SBPF v3 build — SIMD-0500; see §12.11) and verified live end to end for create / dispute / refund; the live settle + claim path is still blocked on the missing Hermes API key (`PYTH_API_KEY`, a user signup step) — see §12.11.** **Update 2026-12-04 ~12:55 WAT:** `resolve_dispute` self-challenge fix deployed (Bug 5, §12.11) — single `bond_destination_ata`; market C's dispute resolved Rejected live; the on-chain IDL account is now published (§12.11).
 **Caveat:** The MirrorMarkets repo is under active modification by a parallel QA-fix batch while this report was written; file contents cited here are as read on 2026-12-02 ~03:30–03:45 WAT. Re-verify line references before building.
 
 ---
@@ -709,7 +709,12 @@ upgrade authority = builder `FqbhAP1wSPRRtCpwrHYqcfGTkYdwUTt7kb2xytTNeGcZ`):**
   slot 529229526 — redeploy with the `read_dispute` fix (bug 3 below).
 - `2ja4PyZrBTjDFeDg67WvZspCQpE4Td6UEtCEMPeE9NJLboz8dJ1sZWfo2RYQtNQBUJ73Si6BrE6DNVT5PjkoATy1`,
   slot 529237472 — redeploy with the refund-mint `mut` fix (bug 4 below).
-  This is the live build.
+- `3UBkoX8FUhqyAqgwMQ9jjNbqfDBJQA9Y3Fue9x1LjLJmcmbsg3qur94MT9JA3EobgSbGPgGUh8tBFDibbAuo1Gdc`,
+  slot 529374209 — redeploy with the `resolve_dispute` self-challenge fix
+  (bug 5 below). Binary sha256
+  `6b8eacf33ef36a448a8278e06e9d5b9d9f43808ca751e48c9f05ee9f2c5e8357`
+  (431,376 bytes, SBPF v3, `e_flags 0x3`), verified byte-for-byte against
+  the on-chain ProgramData. This is the live build.
 
 **Bug 1 — ATA argument order swapped (TS client).**
 `@solana/spl-token@0.4.15` `getAssociatedTokenAddressSync` takes
@@ -800,17 +805,99 @@ passes them writable.
   supplies the key; until then, do not present oracle settlement as
   fully verified end to end.**
 
+**Bug 5 — `resolve_dispute` fails when challenger == creator (program).**
+`ResolveDispute` declared two separate mutable token accounts,
+`challenger_ata` and `creator_ata`, but only one is ever paid per call
+(upheld → challenger, rejected → creator). Both are mUSDC ATAs, so when
+the challenger IS the creator they are the identical ATA pubkey and
+Anchor 1.0 rejects the transaction with
+`ConstraintDuplicateMutableAccount` during `#[derive(Accounts)]`
+validation, before the handler runs — the dispute stays Active and the
+bond locked until the 7-day window expires. (The adjudicator being the
+same wallet does not contribute: adjudicator is a non-mut Signer.)
+Fix: one `#[account(mut)] bond_destination_ata`; the handler derives
+the expected owner from the `upheld` argument (upheld → dispute
+challenger, rejected → config creator) and `require_keys_eq!`s its
+`owner` and `mint` (against `bond_ata.mint`), then a single `pay_bond`
+call. No other behaviour changed: bond amount/custody, adjudicator
+check, Active-only + deadline enforcement, Upheld/Rejected transitions,
+`resolution_ts`, `DisputeResolved` event, claim-once, refund-escrow and
+settlement-blocking rules are untouched; `ChallengeDispute` and
+`ExpireDispute` unchanged. Client (`src/lib/predict/oracle.ts`
+`buildResolveDisputeInstruction`) passes one `bondDestinationAta =
+getAssociatedTokenAddressSync(MUSDC_MINT, upheld ? challenger :
+creator)`; the IDL was regenerated (it was also stale — the committed
+copy listed only 6 of 15 instructions). Regression: anchor tests gain
+two self-challenge markets (M20 rejected, M21 upheld; challenger ==
+creator), asserting no `ConstraintDuplicateMutableAccount` and the
+correct bond payout in each case. The anchor localnet suite could not
+be run green in this sandbox (known UDP blocker — see the settle +
+claim note above), so the regression is verified by the live
+devnet cycle below instead.
+
+**Live verification of the fix (devnet, 2026-12-04 ~12:50–13:05 WAT,
+builder + Trader A wallets, program slot 529374209).**
+- Market A #183984241403872 (SOL above $63.55, AtExpiry): builder
+  self-challenged (tx `5c1LQitr3uXqEP5LP3jdF2Epu4unk3VPFjHpT8uEkDuXenqCoUMGjVCobThmQREHM6aBzakZ5HhkJ2LGZXXrBydR`,
+  slot 529374682; bond 5 mUSDC in custody), adjudicator REJECTED (tx
+  `ZDML6VEJSSsNcNvH6NxhnuYm8E98XzXBnZ5uNNotcGWR59jXJnH3xdcvg8jVbbSvXVu8vq7mBxXspPLx4v9wUbu`,
+  slot 529374693, err null); dispute `rejected`, bond ATA 0, builder
+  mUSDC unchanged (695,540,000 → 695,540,000). A is AtExpiry, so its
+  settle still needs a Hermes pull update at the expiry boundary
+  (the live push price cannot satisfy the deterministic boundary
+  rule — `NotBoundaryObservation` was observed) or the 7-day timeout
+  fallback; not settled yet.
+- Market B #215531156687961 (SOL above $70.24, AtExpiry): builder
+  self-challenged (tx `4zYhiaTLMYggZ46Bh8aov6azGD4XCmsUR5RPkEnhGcpzWqW4ug5SYFPyjs1Rh93RDhCMctsShynxcbMxTkCCRs5E`,
+  slot 529374707), adjudicator UPHELD (tx
+  `2dUsvtBKy1CEt2SZFTJjoB8xzzpR2MpvTAg7E3ehaU2A7nxPX6U51SBP93fgTAkNSARwDYHHRdpW9Yc3uLccSgpr`,
+  slot 529374718, err null); dispute `upheld`, bond returned to the
+  challenger. Settlement stays blocked: a settle attempt fails
+  on-chain with `DisputeActive`. Trader A (5 mUSDC → 8,618,011 YES)
+  claimed the refund (tx
+  `3uQY5DxpcyLac8PLbSdvtuZaiZh5cFdV118ZNkcXNHmWStvP1FNETDkaYc8dh8jnHt3yczV7Bi6swbfRGjEyFeqc`,
+  slot 529374855, err null): exactly 10.0000 mUSDC paid (sole token
+  holder), A's YES 8,618,011 → 0.
+- Market D #27558069617219 (SOL above $63.12, AtSettlement): builder
+  self-challenged (tx `5cvg8BntsZarP2ZBsH5LNVJHYec5unvFYwX5sDsfHGv15Tuche79bj1Fp9bCTih71t8P7d6ZFpRBu58jhQkQyQuw`,
+  slot 529376276), adjudicator REJECTED (tx
+  `EE7TLSS33xqvD4FtkpBvVe2zDodNyWr3AgMN3YLDPUJbpD3n5aMcpmKSqCHmUDo1bdpRdBVcc9jtPN3eZTi9Ckk`,
+  slot 529376287, err null), bond returned; after expiry it settled via
+  the SOL push price (tx
+  `5cLR9hvLc293npWdZewyYm4qTndE3qsPreirCic6cf1caJC4P8enwXWKMxyuf8wx36DDBqsLT3PCuBLyaGgza51V`,
+  slot 529377807, err null) — status `settled`, outcome YES. This is
+  the first live settle on the new program and proves a Rejected
+  self-challenge unblocks settlement.
+- Market C #273293522773300 (the original stuck market): dispute
+  resolved REJECTED live (tx
+  `2zWCrtaeN71rGxhrnUv3F7rvJjDKeW4s8Jg6tTFajNBnPGkQ3p8MDkKX74m3iukEsCdb18NDbLNvWY1NL5VTXZrR`,
+  slot 529377876, err null). The challenge carried only the placeholder
+  evidence `ipfs://phase2-verify-evidence` (a verification exercise, no
+  substantive case) and the market would settle YES on the merits
+  (target $65.50 vs SOL ~$66–73), so Rejected is the merits outcome.
+  Bond 5,000,000 returned to the creator (builder mUSDC 695,540,000 →
+  700,540,000), bond ATA 0, dispute `rejected`. C's own settle still
+  needs a Hermes pull update at its expiry boundary (2026-12-04
+  01:52:50 UTC) or the timeout fallback after 2026-12-11 01:52:50 UTC.
+
+**On-chain IDL account (published 2026-12-04).** `anchor idl init`
+succeeded; `anchor idl fetch` returns byte-identical IDL to the repo
+copy (15 instructions, `resolve_dispute` with `bond_destination_ata`).
+IDL account `4oL9c5nPYwZPsMvJHXFDhLeQf2wf37gzA21pzUp8MwWK` (Anchor
+1.0.1 canonical metadata account, 8,734 bytes). Note: this is NOT the
+PDA `4TESPAbX3pGViu8jwcNKgbcKwBJcd3L6zqgUzqDAdxEc` derived in the
+earlier verification note — that address does not exist on-chain; the
+CLI-created account above is the authoritative one (verified by fetch).
+
 **Known limitation — `resolve_dispute` when challenger == creator.**
-`resolve_dispute` takes `challenger_ata` and `creator_ata` as separate
-mutable accounts; when the challenger IS the creator (market C — the
-builder challenged his own market), both are the same ATA and Anchor
-rejects the transaction (`ConstraintDuplicateMutableAccount`). The
-dispute stays Active and the bond is locked until the challenge window
-expires (7 days), when `expire_dispute` (which takes only
-`challenger_ata`) returns the bond. Market C is in exactly this state.
-The UI should discourage creators from challenging their own markets;
-a program fix (single payout ATA when challenger == creator) is a
-follow-up, not in this deploy.
+FIXED by Bug 5 above (deployed slot 529374209, verified live on
+markets A/B/D and market C). The old text is kept for the record:
+`resolve_dispute` used to take `challenger_ata` and `creator_ata` as
+separate mutable accounts; when the challenger was the creator both
+were the same ATA and Anchor rejected the transaction
+(`ConstraintDuplicateMutableAccount`). The UI should still discourage
+creators from challenging their own markets, but the program no longer
+blocks it.
 
 **Deploy tooling note.** The VM's egress proxy breaks wss, so the
 Solana CLI's websocket-based confirmation times out and `solana
@@ -822,7 +909,19 @@ buffer were closed to recover ~4.6 SOL of rent; the builder balance
 after the final deploy is ~4.4 SOL. The builder keypair file used for
 signing (`/tmp/builder-keypair.json`, 0600) was shredded after the
 deploy work; the secret lives only in `.env.local`
-(`BUILDER_WALLET_SECRET`).
+(`BUILDER_WALLET_SECRET`). **2026-12-04 Bug 5 deploy:** the same proxy
+flakiness made a plain `solana program deploy` fail mid-write (`Max
+retries exceeded`) leaving a partially-written buffer
+(`7UnV9TfgC6Hf4edAHXAx2pSFc2CWVqCRwAqx3F7DkoJ`, first ~17 KB written,
+rest zeros — verified by comparing on-chain bytes to the `.so`, and
+NOT usable for upgrade). The resilient path that worked: generate an
+explicit buffer keypair, `solana program write-buffer` with that
+keypair (succeeded first try), verify the buffer bytes by sha256 over
+HTTPS, then `solana program deploy --buffer <keypair>` to finalize
+(the upgrade tx itself confirms in seconds). All stale buffers
+(including the partial one) were closed afterwards with `solana
+program close --buffers` (builder balance 10.95 SOL after recovery);
+the builder/buffer keypair files were shredded.
 
 ### 12.12 User-facing disclosure wording
 
